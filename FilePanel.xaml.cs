@@ -77,7 +77,8 @@ public partial class FilePanel : UserControl
 
     // ───────────── навігація ─────────────
 
-    public bool Navigate(string path, string? select = null)
+    /// <summary>keepMarks — перенести позначення на нову колекцію, якщо шлях той самий (оновлення, сортування).</summary>
+    public bool Navigate(string path, string? select = null, bool keepMarks = false)
     {
         bool hadFocus = IsKeyboardFocusWithin;
         var list = new List<FileItem>();
@@ -133,6 +134,15 @@ public partial class FilePanel : UserControl
             return false;
         }
 
+        if (keepMarks && string.Equals(newPath, CurrentPath, StringComparison.OrdinalIgnoreCase))
+        {
+            var marked = Items.Where(i => i.IsMarked).Select(i => i.Name)
+                              .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (marked.Count > 0)
+                foreach (var it in list)
+                    if (it.IsReal && marked.Contains(it.Name)) it.IsMarked = true;
+        }
+
         CurrentPath = newPath;
         Items = new ObservableCollection<FileItem>(list);
         Lv.ItemsSource = Items;
@@ -147,13 +157,13 @@ public partial class FilePanel : UserControl
         return true;
     }
 
-    public void Reload(string? select = null)
+    public void Reload(string? select = null, bool keepMarks = true)
     {
         var p = CurrentPath;
         var name = select ?? Current?.Name;
         while (p != "" && !Directory.Exists(p))
             p = Directory.GetParent(p)?.FullName ?? "";
-        Navigate(p, name);
+        Navigate(p, name, keepMarks);
     }
 
     public void GoUp()

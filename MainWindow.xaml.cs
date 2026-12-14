@@ -98,7 +98,7 @@ public partial class MainWindow : Window
             case Key.F8 when none:
             case Key.Delete when none: RunFKey(8); break;
             case Key.F8 when shift:
-            case Key.Delete when shift: _ = DeleteAsync(true); break;
+            case Key.Delete when shift: RunSafe(() => DeleteAsync(true)); break;
 
             case Key.F9 when none: RunFKey(9); break;
             case Key.F10 when none: RunFKey(10); break;
@@ -124,14 +124,38 @@ public partial class MainWindow : Window
             case 1: ShowHelp(); break;
             case 3: ViewCurrent(); break;
             case 4: EditCurrent(); break;
-            case 5: _ = CopyMoveAsync(false); return;
-            case 6: _ = CopyMoveAsync(true); return;
+            case 5: RunSafe(() => CopyMoveAsync(false)); return;
+            case 6: RunSafe(() => CopyMoveAsync(true)); return;
             case 7: MakeDir(); break;
-            case 8: _ = DeleteAsync(false); return;
+            case 8: RunSafe(() => DeleteAsync(false)); return;
             case 9: Dialogs.Options(this); break;
             case 10: Close(); return;
         }
         _active.FocusCurrent();
+    }
+
+    /// <summary>
+    /// Запускає асинхронну команду й гарантує, що несподіваний виняток буде показано,
+    /// а не загубиться в непоміченому Task.
+    /// </summary>
+    async void RunSafe(Func<Task> command)
+    {
+        try { await command(); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Error(ex.Message);
+            try { LeftPanel.Reload(); RightPanel.Reload(); } catch { }
+            _active.FocusCurrent();
+        }
+    }
+
+    void ShowErrors(List<string> errors)
+    {
+        if (errors.Count == 0) return;
+        var text = string.Join("\n", errors.Take(10));
+        if (errors.Count > 10) text += $"\n… (+{errors.Count - 10})";
+        Error(text);
     }
 
     // ───────────── команди ─────────────
@@ -325,7 +349,7 @@ public partial class MainWindow : Window
 
         var errors = new List<string>();
         string caption = Loc.GetStringForKey(move ? "op.move" : "op.copy");
-        bool cancelled = await RunOperationAsync(caption, isBytes: true,
+        bool cancelled = await RunOperationAsync(caption, isBytes: true, errors: errors,
             estimate: ct => FileOps.EstimateBytes(jobs, move, ct),
             work: ctx =>
             {
@@ -344,8 +368,8 @@ public partial class MainWindow : Window
             });
 
         if (cancelled) errors.Insert(0, Loc.GetStringForKey("op.cancelledCopy"));
-        if (errors.Count > 0) Error(string.Join("\n", errors.Take(10)));
-        src.Reload();
+        ShowErrors(errors);
+        src.Reload(keepMarks: false);   // оброблені елементи більше не позначені
         dst.Reload();
         src.FocusCurrent();
     }
@@ -355,7 +379,8 @@ public partial class MainWindow : Window
     /// Повертає true, якщо користувач скасував операцію.
     /// </summary>
     async Task<bool> RunOperationAsync(string title, bool isBytes, Action<OpContext> work,
-                                       Func<CancellationToken, long>? estimate = null)
+                                       Func<CancellationToken, long>? estimate = null,
+                                       List<string>? errors = null)
     {
         using var cts = new CancellationTokenSource();
         var dlg = new ProgressDialog(this, title, cts);
@@ -363,6 +388,7 @@ public partial class MainWindow : Window
         {
             Ct = cts.Token,
             IsBytes = isBytes,
+            Errors = errors,   // помилки файлів усередині каталогів збираються сюди з фонового потоку
             Progress = new Progress<OpProgress>(dlg.Update)   // створено в UI-потоці → звіти повертаються в нього
         };
 
@@ -412,7 +438,7 @@ public partial class MainWindow : Window
 
         int idx = panel.CurrentIndex;
         var errors = new List<string>();
-        bool cancelled = await RunOperationAsync(Loc.GetStringForKey("op.delete"), isBytes: false, work: ctx =>
+        bool cancelled = await RunOperationAsync(Loc.GetStringForKey("op.delete"), isBytes: false, errors: errors, work: ctx =>
         {
             ctx.ItemCount = items.Count;
             ctx.TotalBytes = items.Count;
@@ -424,14 +450,15 @@ public partial class MainWindow : Window
                 ctx.DoneBytes = i;
                 ctx.CurrentName = it.Name;
                 ctx.Report(force: true);
-                try { FileOps.Delete(it.FullPath, it.IsDir, permanent); }
+                try { FileOps.Delete(it.FullPath, it.IsDir, permanent, ctx); }
+                catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { errors.Add($"{it.Name}: {ex.Message}"); }
             }
         });
 
         if (cancelled) errors.Insert(0, Loc.GetStringForKey("op.cancelledDelete"));
-        if (errors.Count > 0) Error(string.Join("\n", errors.Take(10)));
-        panel.Reload();
+        ShowErrors(errors);
+        panel.Reload(keepMarks: false);
         panel.SelectIndex(idx);
         if (!ReferenceEquals(panel, Other)) Other.Reload();
     }

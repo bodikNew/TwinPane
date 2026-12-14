@@ -15,6 +15,12 @@ public sealed class OpContext
     public IProgress<OpProgress>? Progress { get; init; }
     public bool IsBytes { get; init; } = true;
 
+    /// <summary>
+    /// Збирач помилок окремих файлів усередині каталогів: операція йде далі, а помилки показуються наприкінці.
+    /// Якщо null — помилка в каталозі повертається викликачеві винятком (IOException).
+    /// </summary>
+    public List<string>? Errors { get; init; }
+
     public long TotalBytes;
     public long DoneBytes;
     public int ItemIndex;
@@ -136,8 +142,13 @@ public static class FileOps
                 catch (IOException) when (!SameRoot(src, dst)) { /* інший том — копіюємо і видаляємо */ }
             }
 
-            bool all = CopyDir(src, dst, overwrite, ctx);
-            if (move && all) DeleteDirForce(src);
+            var errs = ctx.Errors ?? new List<string>();
+            bool all = CopyDir(src, dst, overwrite, ctx, errs);
+            if (move && all) DeleteTree(src, errs, ctx.Ct);
+
+            // без збирача помилок (виклик поза фоновою операцією) повідомляємо про них винятком
+            if (ctx.Errors == null && errs.Count > 0)
+                throw new IOException(string.Join("\n", errs.Take(10)));
         }
         else
         {
@@ -207,50 +218,132 @@ public static class FileOps
         }
         catch
         {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            try
+            {
+                if (File.Exists(tmp))
+                {
+                    File.SetAttributes(tmp, FileAttributes.Normal);   // тимчасовий файл міг успадкувати «лише читання»
+                    File.Delete(tmp);
+                }
+            }
+            catch { }
             throw;
         }
     }
 
-    static bool CopyDir(string src, string dst, bool overwrite, OpContext ctx)
+    /// <summary>
+    /// Копіює каталог. Помилка окремого файлу чи підкаталогу не зупиняє решту: вона потрапляє в errs,
+    /// а результат false означає «щось не скопійовано» (тоді при переміщенні джерело не видаляється).
+    /// Скасування (OperationCanceledException) завжди проходить нагору.
+    /// </summary>
+    static bool CopyDir(string src, string dst, bool overwrite, OpContext ctx, List<string> errs)
     {
         ctx.Ct.ThrowIfCancellationRequested();
         bool all = true;
-        Directory.CreateDirectory(dst);
 
-        foreach (var f in Directory.EnumerateFiles(src))
+        try { Directory.CreateDirectory(dst); }
+        catch (Exception ex) { errs.Add($"{dst}: {ex.Message}"); return false; }
+
+        string[] files, dirs;
+        try
+        {
+            files = Directory.GetFiles(src);
+            dirs = Directory.GetDirectories(src);
+        }
+        catch (Exception ex) { errs.Add($"{src}: {ex.Message}"); return false; }
+
+        foreach (var f in files)
         {
             ctx.Ct.ThrowIfCancellationRequested();
             var t = Path.Combine(dst, Path.GetFileName(f));
-            if (File.Exists(t) && !overwrite) { all = false; continue; }
-            CopyFile(f, t, overwrite, ctx);
+            try
+            {
+                if (File.Exists(t) && !overwrite) { all = false; continue; }
+                CopyFile(f, t, overwrite, ctx);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                errs.Add($"{f}: {ex.Message}");
+                all = false;
+            }
         }
 
-        foreach (var d in Directory.EnumerateDirectories(src))
+        foreach (var d in dirs)
         {
             // символьні посилання та junction не обходимо: інакше можливе зациклення
             if (IsReparse(d)) { all = false; continue; }
-            if (!CopyDir(d, Path.Combine(dst, Path.GetFileName(d)), overwrite, ctx)) all = false;
+            if (!CopyDir(d, Path.Combine(dst, Path.GetFileName(d)), overwrite, ctx, errs)) all = false;
         }
         return all;
     }
 
     // ───────────── видалення ─────────────
 
-    static void DeleteDirForce(string path)
+    /// <summary>
+    /// Видаляє каталог назавжди, файл за файлом. Помилки окремих елементів збираються в errs, решта
+    /// видаляється далі. Посилання (junction / symlink) видаляються як посилання — всередину не заходимо,
+    /// щоб не чіпати файли поза каталогом. Повертає true, якщо каталог видалено повністю.
+    /// </summary>
+    static bool DeleteTree(string path, List<string> errs, CancellationToken ct)
     {
-        foreach (var f in Directory.EnumerateFiles(path, "*", System.IO.SearchOption.AllDirectories))
+        ct.ThrowIfCancellationRequested();
+
+        if (IsReparse(path))
         {
-            try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
+            try { Directory.Delete(path); return true; }   // не рекурсивно: прибирає саме посилання
+            catch (Exception ex) { errs.Add($"{path}: {ex.Message}"); return false; }
         }
-        Directory.Delete(path, true);
+
+        string[] files, dirs;
+        try
+        {
+            files = Directory.GetFiles(path);
+            dirs = Directory.GetDirectories(path);
+        }
+        catch (Exception ex) { errs.Add($"{path}: {ex.Message}"); return false; }
+
+        bool ok = true;
+
+        foreach (var f in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
+                File.Delete(f);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { errs.Add($"{f}: {ex.Message}"); ok = false; }
+        }
+
+        foreach (var d in dirs)
+            if (!DeleteTree(d, errs, ct)) ok = false;
+
+        if (!ok) return false;   // каталог не порожній — спроба його видалити лише дублювала б помилку
+
+        try
+        {
+            try { File.SetAttributes(path, FileAttributes.Normal); } catch { }
+            Directory.Delete(path);
+            return true;
+        }
+        catch (Exception ex) { errs.Add($"{path}: {ex.Message}"); return false; }
     }
 
-    public static void Delete(string path, bool isDir, bool permanent)
+    public static void Delete(string path, bool isDir, bool permanent, OpContext? ctx = null)
     {
+        ctx ??= OpContext.None;
+
         if (permanent)
         {
-            if (isDir) DeleteDirForce(path);
+            if (isDir)
+            {
+                var errs = ctx.Errors ?? new List<string>();
+                DeleteTree(path, errs, ctx.Ct);
+                if (ctx.Errors == null && errs.Count > 0)
+                    throw new IOException(string.Join("\n", errs.Take(10)));
+            }
             else
             {
                 File.SetAttributes(path, FileAttributes.Normal);

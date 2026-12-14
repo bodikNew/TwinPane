@@ -15,6 +15,14 @@ public partial class App : Application
         Loc.Init(AppSettings.Current.Language);
         ThemeManager.ApplyTheme(AppSettings.Current.Theme);
 
+        // остання страховка: непередбачений виняток у UI-потоці показуємо, а не валимо застосунок
+        DispatcherUnhandledException += (_, args) =>
+        {
+            MessageBox.Show(args.Exception.Message, Loc.GetStringForKey("common.error"),
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            args.Handled = true;
+        };
+
         base.OnStartup(e);
     }
 }
