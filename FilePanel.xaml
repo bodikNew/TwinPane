@@ -27,14 +27,20 @@
         <DataTrigger Binding="{Binding IsMarked}" Value="True">
           <Setter Property="Foreground" Value="{DynamicResource MarkFg}"/>
         </DataTrigger>
-        <Trigger Property="IsSelected" Value="True">
+        <!-- селектор видно лише в активній панелі -->
+        <MultiDataTrigger>
+          <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="True"/>
+            <Condition Binding="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=IsActivePanel}" Value="True"/>
+          </MultiDataTrigger.Conditions>
           <Setter Property="Background" Value="{DynamicResource CurBg}"/>
           <Setter Property="Foreground" Value="{DynamicResource CurFg}"/>
-        </Trigger>
+        </MultiDataTrigger>
         <MultiDataTrigger>
           <MultiDataTrigger.Conditions>
             <Condition Binding="{Binding IsMarked}" Value="True"/>
             <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}" Value="True"/>
+            <Condition Binding="{Binding RelativeSource={RelativeSource AncestorType=UserControl}, Path=IsActivePanel}" Value="True"/>
           </MultiDataTrigger.Conditions>
           <Setter Property="Foreground" Value="{DynamicResource CurMarkFg}"/>
         </MultiDataTrigger>

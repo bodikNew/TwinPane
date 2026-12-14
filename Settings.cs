@@ -14,6 +14,8 @@ public class AppSettings
     public string FontFamily { get; set; } = "Consolas";
     public double FontSize { get; set; } = 16;
     public bool MonoOnly { get; set; } = true;
+    /// <summary>Показувати приховані та системні файли (за замовчуванням ні).</summary>
+    public bool ShowHidden { get; set; } = false;
 
     public static AppSettings Current { get; private set; } = new();
 

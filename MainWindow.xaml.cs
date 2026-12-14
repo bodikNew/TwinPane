@@ -104,6 +104,7 @@ public partial class MainWindow : Window
             case Key.F10 when none: RunFKey(10); break;
 
             case Key.T when ctrl: CycleTheme(); break;
+            case Key.H when ctrl: ToggleHidden(); break;
             case Key.OemPlus when ctrl:
             case Key.Add when ctrl: ChangeFontSize(+1); break;
             case Key.OemMinus when ctrl:
@@ -128,7 +129,13 @@ public partial class MainWindow : Window
             case 6: RunSafe(() => CopyMoveAsync(true)); return;
             case 7: MakeDir(); break;
             case 8: RunSafe(() => DeleteAsync(false)); return;
-            case 9: Dialogs.Options(this); break;
+            case 9:
+            {
+                bool hiddenBefore = AppSettings.Current.ShowHidden;
+                Dialogs.Options(this);
+                if (hiddenBefore != AppSettings.Current.ShowHidden) ReloadBoth();
+                break;
+            }
             case 10: Close(); return;
         }
         _active.FocusCurrent();
@@ -159,6 +166,21 @@ public partial class MainWindow : Window
     }
 
     // ───────────── команди ─────────────
+
+    void ReloadBoth()
+    {
+        LeftPanel.Reload();
+        RightPanel.Reload();
+    }
+
+    /// <summary>Ctrl+H: показати / сховати приховані та системні файли в обох панелях.</summary>
+    void ToggleHidden()
+    {
+        AppSettings.Current.ShowHidden = !AppSettings.Current.ShowHidden;
+        AppSettings.Save();
+        ReloadBoth();
+        _active.FocusCurrent();
+    }
 
     void CycleTheme()
     {

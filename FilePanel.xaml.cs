@@ -18,6 +18,16 @@ public partial class FilePanel : UserControl
     public string CurrentPath { get; private set; } = "";
     public event Action<FilePanel>? PanelActivated;
 
+    public static readonly DependencyProperty IsActivePanelProperty =
+        DependencyProperty.Register(nameof(IsActivePanel), typeof(bool), typeof(FilePanel), new PropertyMetadata(false));
+
+    /// <summary>Чи це активна панель: лише в ній показується селектор (курсор).</summary>
+    public bool IsActivePanel
+    {
+        get => (bool)GetValue(IsActivePanelProperty);
+        private set => SetValue(IsActivePanelProperty, value);
+    }
+
     SortKey _sort = SortKey.Name;
     bool _desc;
     string _typed = "";
@@ -54,8 +64,11 @@ public partial class FilePanel : UserControl
     public FileItem? Current => Lv.SelectedItem as FileItem;
     public int CurrentIndex => Lv.SelectedIndex;
 
-    public void SetActive(bool active) =>
+    public void SetActive(bool active)
+    {
+        IsActivePanel = active;
         FrameBorder.SetResourceReference(Border.BorderBrushProperty, active ? "BorderOn" : "BorderOff");
+    }
 
     double CharWidth()
     {
@@ -104,10 +117,13 @@ public partial class FilePanel : UserControl
 
                 var entries = di.EnumerateFileSystemInfos().ToList();
                 var tmp = new List<FileItem>();
+                bool showHidden = AppSettings.Current.ShowHidden;
                 foreach (var e in entries)
                 {
                     try
                     {
+                        bool hidden = (e.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0;
+                        if (hidden && !showHidden) continue;   // приховані та системні за замовчуванням не показуємо
                         bool dir = e is DirectoryInfo;
                         tmp.Add(new FileItem
                         {
@@ -115,7 +131,7 @@ public partial class FilePanel : UserControl
                             Ext = dir ? "" : e.Extension.TrimStart('.'),
                             FullPath = e.FullName,
                             IsDir = dir,
-                            IsHidden = (e.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0,
+                            IsHidden = hidden,
                             Size = dir ? 0 : ((FileInfo)e).Length,
                             Modified = e.LastWriteTime
                         });
@@ -323,6 +339,29 @@ public partial class FilePanel : UserControl
 
             case Key.Back when m == ModifierKeys.None:
                 GoUp();
+                e.Handled = true;
+                break;
+
+            case Key.Left when m == ModifierKeys.None:    // селектор на самий верх панелі
+                if (Items.Count > 0) SelectItem(Items[0]);
+                e.Handled = true;
+                break;
+
+            case Key.Right when m == ModifierKeys.None:   // селектор на самий низ панелі
+                if (Items.Count > 0) SelectItem(Items[^1]);
+                e.Handled = true;
+                break;
+
+            case Key.Up when m == ModifierKeys.Control:   // на рівень вище
+                GoUp();
+                e.Handled = true;
+                break;
+
+            case Key.Up when m == ModifierKeys.Shift:     // позначити / зняти позначення й піти далі
+            case Key.Down when m == ModifierKeys.Shift:
+                if (cur is { IsReal: true }) cur.IsMarked = !cur.IsMarked;
+                UpdateInfo();
+                MoveSelection(e.Key == Key.Down ? +1 : -1);
                 e.Handled = true;
                 break;
 
