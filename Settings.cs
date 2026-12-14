@@ -17,6 +17,18 @@ public class AppSettings
     /// <summary>Показувати приховані та системні файли (за замовчуванням ні).</summary>
     public bool ShowHidden { get; set; } = false;
 
+    // Стан вікна (у device-independent одиницях WPF). null — ще ні разу не зберігалось.
+    public double? WindowLeft { get; set; }
+    public double? WindowTop { get; set; }
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
+
+    // Шляхи панелей на момент виходу. null — не зберігалось (стартуємо з домашнього каталогу),
+    // порожній рядок — панель показувала список дисків.
+    public string? LeftPath { get; set; }
+    public string? RightPath { get; set; }
+
     public static AppSettings Current { get; private set; } = new();
 
     static string FilePath => Path.Combine(

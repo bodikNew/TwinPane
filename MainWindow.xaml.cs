@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -16,6 +17,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        RestoreWindowBounds();
         ThemeManager.ApplyFont(this);
         BuildFKeyBar();
         Loc.Changed += BuildFKeyBar;
@@ -26,11 +28,88 @@ public partial class MainWindow : Window
         Loaded += (_, _) =>
         {
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            LeftPanel.Navigate(home);
-            RightPanel.Navigate(home);
+            var settings = AppSettings.Current;
+            LeftPanel.Navigate(ResolveStartPath(settings.LeftPath, home));
+            RightPanel.Navigate(ResolveStartPath(settings.RightPath, home));
             SetActive(LeftPanel);
             LeftPanel.FocusCurrent();
         };
+    }
+
+    // ───────────── збереження стану між запусками ─────────────
+
+    /// <summary>Повертає збережене розташування й розмір вікна, якщо воно ще потрапляє на якийсь екран.</summary>
+    void RestoreWindowBounds()
+    {
+        var s = AppSettings.Current;
+        if (s.WindowLeft is not double l || s.WindowTop is not double t ||
+            s.WindowWidth is not double w || s.WindowHeight is not double h) return;
+        if (!double.IsFinite(l) || !double.IsFinite(t) || !double.IsFinite(w) || !double.IsFinite(h)) return;
+        if (w < 400 || h < 250) return;
+
+        var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+                              SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        w = Math.Min(w, screen.Width);
+        h = Math.Min(h, screen.Height);
+
+        // монітор могли відключити або змінити роздільність: вікно має лишатися досяжним
+        var visible = Rect.Intersect(new Rect(l, t, w, h), screen);
+        if (visible.IsEmpty || visible.Width < 100 || visible.Height < 50) return;
+
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = l;
+        Top = t;
+        Width = w;
+        Height = h;
+        if (s.WindowMaximized) WindowState = WindowState.Maximized;
+    }
+
+    /// <summary>
+    /// Каталог для панелі при старті: збережений, а якщо його вже немає — найближчий існуючий батьківський.
+    /// Мережеві шляхи не перевіряємо й не відновлюємо: звернення до недоступного ресурсу
+    /// може підвісити запуск на десятки секунд.
+    /// </summary>
+    static string ResolveStartPath(string? saved, string home)
+    {
+        if (saved == null) return home;
+        if (saved == "") return "";   // панель показувала список дисків
+
+        try
+        {
+            if (saved.StartsWith(@"\\")) return home;
+            var root = Path.GetPathRoot(saved);
+            if (string.IsNullOrEmpty(root) || new DriveInfo(root).DriveType == DriveType.Network) return home;
+
+            string? p = saved;
+            while (!string.IsNullOrEmpty(p) && !Directory.Exists(p))
+                p = Directory.GetParent(p)?.FullName;
+            return string.IsNullOrEmpty(p) ? home : p;
+        }
+        catch { return home; }
+    }
+
+    void SaveSession()
+    {
+        var s = AppSettings.Current;
+        var b = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+        if (!b.IsEmpty)
+        {
+            s.WindowLeft = b.Left;
+            s.WindowTop = b.Top;
+            s.WindowWidth = b.Width;
+            s.WindowHeight = b.Height;
+        }
+        s.WindowMaximized = WindowState == WindowState.Maximized;
+        s.LeftPath = LeftPanel.CurrentPath;
+        s.RightPath = RightPanel.CurrentPath;
+        AppSettings.Save();
+    }
+
+    // Closing спрацьовує і для F10 / Alt+F4 / кнопки закриття, і при завершенні сеансу Windows.
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        SaveSession();
+        base.OnClosing(e);
     }
 
     void SetActive(FilePanel p)
@@ -202,8 +281,24 @@ public partial class MainWindow : Window
 
     void ViewCurrent()
     {
-        if (_active.Current is { IsReal: true, IsDir: false } c)
-            Dialogs.View(this, c.FullPath);
+        if (_active.Current is not { IsReal: true, IsDir: false } c) return;
+
+        if (ImageViewer.IsImage(c.Ext))
+        {
+            // ←/→ у переглядачі перемикають зображення поточного каталогу в порядку панелі
+            var images = _active.Items
+                .Where(i => i.IsReal && !i.IsDir && ImageViewer.IsImage(i.Ext))
+                .Select(i => i.FullPath)
+                .ToList();
+            var last = ImageViewer.Show(this, c.FullPath, images);
+
+            // курсор панелі стає на останнє переглянуте зображення
+            var back = _active.Items.FirstOrDefault(i => string.Equals(i.FullPath, last, StringComparison.OrdinalIgnoreCase));
+            if (back != null) _active.SelectItem(back);
+            return;
+        }
+
+        Dialogs.View(this, c.FullPath);
     }
 
     void EditCurrent()
