@@ -1,0 +1,355 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace TwinPane;
+
+public enum SortKey { Name, Ext, Modified, Size }
+
+public partial class FilePanel : UserControl
+{
+    public ObservableCollection<FileItem> Items { get; private set; } = new();
+    public string CurrentPath { get; private set; } = "";
+    public event Action<FilePanel>? PanelActivated;
+
+    SortKey _sort = SortKey.Name;
+    bool _desc;
+    string _typed = "";
+    DateTime _typedAt = DateTime.MinValue;
+
+    public FilePanel()
+    {
+        InitializeComponent();
+        Lv.ItemsSource = Items;
+        GotKeyboardFocus += (_, _) => PanelActivated?.Invoke(this);
+        Lv.AddHandler(GridViewColumnHeader.ClickEvent, new RoutedEventHandler(Header_Click));
+        SizeChanged += (_, _) => FitNameColumn();
+        ThemeManager.FontApplied += FitNameColumn;
+        Loc.Changed += OnLanguageChanged;
+        ApplyLanguage();
+    }
+
+    void ApplyLanguage()
+    {
+        ColName.Header = Loc.GetStringForKey("col.name");
+        ColExt.Header = Loc.GetStringForKey("col.type");
+        ColSize.Header = Loc.GetStringForKey("col.size");
+        ColDate.Header = Loc.GetStringForKey("col.modified");
+    }
+
+    void OnLanguageChanged()
+    {
+        ApplyLanguage();
+        if (CurrentPath == "") PathText.Text = Loc.GetStringForKey("panel.drives");
+        foreach (var it in Items) it.RefreshText();   // «<DIR>» у колонці розміру
+        UpdateInfo();
+    }
+
+    public FileItem? Current => Lv.SelectedItem as FileItem;
+    public int CurrentIndex => Lv.SelectedIndex;
+
+    public void SetActive(bool active) =>
+        FrameBorder.SetResourceReference(Border.BorderBrushProperty, active ? "BorderOn" : "BorderOff");
+
+    double CharWidth()
+    {
+        var ft = new FormattedText("0", CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            new Typeface(FontFamily, FontStyle, FontWeight, FontStretch), FontSize, Brushes.Black,
+            VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        return ft.WidthIncludingTrailingWhitespace;
+    }
+
+    /// <summary>Ширина колонок залежить від шрифта: рахуємо в «символах».</summary>
+    void FitNameColumn()
+    {
+        double cw = CharWidth();
+        ColExt.Width = cw * 5 + 14;
+        ColSize.Width = cw * 14 + 14;
+        ColDate.Width = cw * 14 + 14;
+        ColName.Width = Math.Max(120, Lv.ActualWidth - ColExt.Width - ColSize.Width - ColDate.Width - 30);
+    }
+
+    // ───────────── навігація ─────────────
+
+    public bool Navigate(string path, string? select = null)
+    {
+        bool hadFocus = IsKeyboardFocusWithin;
+        var list = new List<FileItem>();
+        string newPath;
+
+        try
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                newPath = "";
+                foreach (var d in DriveInfo.GetDrives())
+                {
+                    long free = 0;
+                    try { if (d.IsReady) free = d.AvailableFreeSpace; } catch { }
+                    list.Add(new FileItem { Name = d.Name, FullPath = d.Name, IsDir = true, IsDrive = true, Size = free });
+                }
+            }
+            else
+            {
+                var di = new DirectoryInfo(path);
+                if (!di.Exists) throw new DirectoryNotFoundException(Loc.GetStringForKey("panel.dirNotFound", path));
+                newPath = di.FullName;
+
+                var entries = di.EnumerateFileSystemInfos().ToList();
+                var tmp = new List<FileItem>();
+                foreach (var e in entries)
+                {
+                    try
+                    {
+                        bool dir = e is DirectoryInfo;
+                        tmp.Add(new FileItem
+                        {
+                            Name = e.Name,
+                            Ext = dir ? "" : e.Extension.TrimStart('.'),
+                            FullPath = e.FullName,
+                            IsDir = dir,
+                            IsHidden = (e.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0,
+                            Size = dir ? 0 : ((FileInfo)e).Length,
+                            Modified = e.LastWriteTime
+                        });
+                    }
+                    catch { /* недоступний елемент — пропускаємо */ }
+                }
+
+                list.Add(new FileItem { Name = "..", FullPath = di.Parent?.FullName ?? "", IsDir = true, IsUp = true });
+                list.AddRange(Sort(tmp));
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(Window.GetWindow(this), ex.Message, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (hadFocus) FocusCurrent();
+            return false;
+        }
+
+        CurrentPath = newPath;
+        Items = new ObservableCollection<FileItem>(list);
+        Lv.ItemsSource = Items;
+        PathText.Text = newPath == "" ? Loc.GetStringForKey("panel.drives") : newPath;
+
+        var sel = select == null ? null
+            : Items.FirstOrDefault(i => string.Equals(i.Name, select, StringComparison.OrdinalIgnoreCase));
+        Lv.SelectedItem = sel ?? Items.FirstOrDefault();
+        if (Lv.SelectedItem != null) Lv.ScrollIntoView(Lv.SelectedItem);
+        UpdateInfo();
+        if (hadFocus) FocusCurrent();
+        return true;
+    }
+
+    public void Reload(string? select = null)
+    {
+        var p = CurrentPath;
+        var name = select ?? Current?.Name;
+        while (p != "" && !Directory.Exists(p))
+            p = Directory.GetParent(p)?.FullName ?? "";
+        Navigate(p, name);
+    }
+
+    public void GoUp()
+    {
+        if (CurrentPath == "") return;
+        var parent = Directory.GetParent(CurrentPath)?.FullName ?? "";
+        var name = parent == "" ? CurrentPath : Path.GetFileName(CurrentPath.TrimEnd('\\'));
+        Navigate(parent, name);
+    }
+
+    void Open(FileItem? it)
+    {
+        if (it == null) return;
+        if (it.IsUp) { GoUp(); return; }
+        if (it.IsDir) { Navigate(it.FullPath); return; }
+        try
+        {
+            Process.Start(new ProcessStartInfo(it.FullPath) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(Window.GetWindow(this), ex.Message, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    // ───────────── сортування ─────────────
+
+    public void SetSort(SortKey key)
+    {
+        if (_sort == key) _desc = !_desc;
+        else { _sort = key; _desc = false; }
+        Reload();
+    }
+
+    IOrderedEnumerable<FileItem> Then<T>(IOrderedEnumerable<FileItem> o, Func<FileItem, T> k, IComparer<T>? c) =>
+        _desc ? o.ThenByDescending(k, c) : o.ThenBy(k, c);
+
+    IEnumerable<FileItem> Sort(List<FileItem> src)
+    {
+        var o = src.OrderByDescending(i => i.IsDir);
+        o = _sort switch
+        {
+            SortKey.Ext => Then(o, i => i.Ext, StringComparer.CurrentCultureIgnoreCase),
+            SortKey.Modified => Then(o, i => i.Modified, null),
+            SortKey.Size => Then(o, i => i.Size, null),
+            _ => Then(o, i => i.Name, StringComparer.CurrentCultureIgnoreCase)
+        };
+        return o.ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase);
+    }
+
+    void Header_Click(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not GridViewColumnHeader h || h.Column == null) return;
+        if (h.Column == ColName) SetSort(SortKey.Name);
+        else if (h.Column == ColExt) SetSort(SortKey.Ext);
+        else if (h.Column == ColSize) SetSort(SortKey.Size);
+        else if (h.Column == ColDate) SetSort(SortKey.Modified);
+    }
+
+    // ───────────── вибір, фокус, позначення ─────────────
+
+    public void SelectItem(FileItem it)
+    {
+        Lv.SelectedItem = it;
+        FocusCurrent();
+    }
+
+    public void SelectIndex(int i)
+    {
+        if (Items.Count == 0) return;
+        SelectItem(Items[Math.Clamp(i, 0, Items.Count - 1)]);
+    }
+
+    public void FocusCurrent()
+    {
+        if (Lv.SelectedItem == null) { Lv.Focus(); return; }
+        Lv.ScrollIntoView(Lv.SelectedItem);
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (Lv.SelectedItem != null &&
+                Lv.ItemContainerGenerator.ContainerFromItem(Lv.SelectedItem) is ListViewItem c)
+                c.Focus();
+            else
+                Lv.Focus();
+        }));
+    }
+
+    /// <summary>Позначені елементи, а якщо немає — поточний.</summary>
+    public List<FileItem> GetTargets()
+    {
+        var marked = Items.Where(i => i.IsMarked && i.IsReal).ToList();
+        if (marked.Count > 0) return marked;
+        return Current is { IsReal: true } c ? new List<FileItem> { c } : new List<FileItem>();
+    }
+
+    void UpdateInfo()
+    {
+        var marked = Items.Where(i => i.IsMarked).ToList();
+        if (marked.Count > 0)
+            InfoText.Text = Loc.GetStringForKey("info.marked", marked.Count, marked.Where(i => !i.IsDir).Sum(i => i.Size));
+        else if (Current is { IsReal: true } c)
+            InfoText.Text = c.IsDir
+                ? c.Name + "   " + Loc.GetStringForKey("list.dir") + "   " + c.Modified.ToString("dd.MM.yyyy HH:mm")
+                : $"{c.Name}   {c.Size:N0}   {c.Modified:dd.MM.yyyy HH:mm}";
+        else
+            InfoText.Text = "";
+    }
+
+    void MoveSelection(int delta)
+    {
+        int i = Lv.SelectedIndex + delta;
+        if (i >= 0 && i < Items.Count) SelectItem(Items[i]);
+    }
+
+    // ───────────── події ─────────────
+
+    void Lv_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateInfo();
+
+    void Lv_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject d && ItemsControl.ContainerFromElement(Lv, d) is ListViewItem)
+        {
+            Open(Current);
+            e.Handled = true;
+        }
+    }
+
+    void Lv_PreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (e.Text.Length == 0 || char.IsControl(e.Text[0])) return;
+        if ((DateTime.Now - _typedAt).TotalSeconds > 1.2) _typed = "";
+        _typedAt = DateTime.Now;
+        _typed += e.Text;
+        var hit = Items.FirstOrDefault(i => !i.IsUp &&
+            i.Name.StartsWith(_typed, StringComparison.CurrentCultureIgnoreCase));
+        if (hit != null) SelectItem(hit);
+        e.Handled = true;
+    }
+
+    void Lv_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var m = Keyboard.Modifiers;
+        var cur = Current;
+
+        switch (e.Key)
+        {
+            case Key.Enter when m == ModifierKeys.None:
+                Open(cur);
+                e.Handled = true;
+                break;
+
+            case Key.Enter when m == ModifierKeys.Shift:
+                if (CurrentPath != "")
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{CurrentPath}\"") { UseShellExecute = true });
+                e.Handled = true;
+                break;
+
+            case Key.Back when m == ModifierKeys.None:
+                GoUp();
+                e.Handled = true;
+                break;
+
+            case Key.Insert when m == ModifierKeys.None:
+                if (cur is { IsReal: true }) cur.IsMarked = !cur.IsMarked;
+                UpdateInfo();
+                MoveSelection(+1);
+                e.Handled = true;
+                break;
+
+            case Key.Add when m == ModifierKeys.None:
+                foreach (var i in Items.Where(i => i.IsReal)) i.IsMarked = true;
+                UpdateInfo();
+                e.Handled = true;
+                break;
+
+            case Key.Subtract when m == ModifierKeys.None:
+                foreach (var i in Items) i.IsMarked = false;
+                UpdateInfo();
+                e.Handled = true;
+                break;
+
+            case Key.Multiply when m == ModifierKeys.None:
+                foreach (var i in Items.Where(i => i.IsReal)) i.IsMarked = !i.IsMarked;
+                UpdateInfo();
+                e.Handled = true;
+                break;
+
+            case Key.Oem5 when m == ModifierKeys.Control: // Ctrl+\ — корінь диска
+                if (CurrentPath != "") Navigate(Path.GetPathRoot(CurrentPath) ?? "");
+                e.Handled = true;
+                break;
+
+            case Key.R when m == ModifierKeys.Control:
+                Reload();
+                e.Handled = true;
+                break;
+        }
+    }
+}

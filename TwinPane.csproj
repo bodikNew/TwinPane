@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>TwinPane</RootNamespace>
+    <AssemblyName>TwinPane</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Мовні пакети вшиваємо в exe: збірка лишається одним файлом -->
+    <EmbeddedResource Include="Lang\*.json" LogicalName="TwinPane.Lang.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

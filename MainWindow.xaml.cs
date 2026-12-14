@@ -1,0 +1,438 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using System.Windows.Input;
+
+namespace TwinPane;
+
+public partial class MainWindow : Window
+{
+    FilePanel _active = null!;
+    FilePanel Other => ReferenceEquals(_active, LeftPanel) ? RightPanel : LeftPanel;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        ThemeManager.ApplyFont(this);
+        BuildFKeyBar();
+        Loc.Changed += BuildFKeyBar;
+
+        LeftPanel.PanelActivated += SetActive;
+        RightPanel.PanelActivated += SetActive;
+
+        Loaded += (_, _) =>
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            LeftPanel.Navigate(home);
+            RightPanel.Navigate(home);
+            SetActive(LeftPanel);
+            LeftPanel.FocusCurrent();
+        };
+    }
+
+    void SetActive(FilePanel p)
+    {
+        _active = p;
+        LeftPanel.SetActive(p == LeftPanel);
+        RightPanel.SetActive(p == RightPanel);
+    }
+
+    void BuildFKeyBar()
+    {
+        FKeyBar.Children.Clear();
+        for (int i = 0; i < 10; i++)
+        {
+            int n = i + 1;
+            var tb = new TextBlock { Padding = new Thickness(2, 1, 2, 1) };
+            var num = new Run(n.ToString());
+            num.SetResourceReference(TextElement.ForegroundProperty, "FKeyNumFg");
+            var lbl = new Run(Loc.GetStringForKey("fkey." + n).PadRight(8));
+            lbl.SetResourceReference(TextElement.ForegroundProperty, "FKeyLblFg");
+            lbl.SetResourceReference(TextElement.BackgroundProperty, "FKeyLblBg");
+            tb.Inlines.Add(num);
+            tb.Inlines.Add(lbl);
+            var b = new Border { Child = tb, Cursor = Cursors.Hand, Padding = new Thickness(1, 0, 1, 0) };
+            b.SetResourceReference(Border.BackgroundProperty, "FKeyBarBg");
+            b.MouseLeftButtonUp += (_, _) => RunFKey(n);
+            FKeyBar.Children.Add(b);
+        }
+    }
+
+    // ───────────── гарячі клавіші ─────────────
+
+    void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;   // Alt+Fx та F10 приходять як System
+        var m = Keyboard.Modifiers;
+        bool none = m == ModifierKeys.None, ctrl = m == ModifierKeys.Control,
+             alt = m == ModifierKeys.Alt, shift = m == ModifierKeys.Shift;
+        bool handled = true;
+
+        switch (key)
+        {
+            case Key.Tab when none: Other.FocusCurrent(); break;
+
+            case Key.F1 when none: RunFKey(1); break;
+            case Key.F1 when alt: PickDrive(LeftPanel); break;
+            case Key.F2 when alt: PickDrive(RightPanel); break;
+
+            case Key.F3 when none: RunFKey(3); break;
+            case Key.F3 when ctrl: _active.SetSort(SortKey.Name); break;
+
+            case Key.F4 when none: RunFKey(4); break;
+            case Key.F4 when ctrl: _active.SetSort(SortKey.Ext); break;
+            case Key.F4 when shift: NewFile(); break;
+
+            case Key.F5 when none: RunFKey(5); break;
+            case Key.F5 when ctrl: _active.SetSort(SortKey.Modified); break;
+
+            case Key.F6 when none: RunFKey(6); break;
+            case Key.F6 when shift: Rename(); break;
+            case Key.F6 when ctrl: _active.SetSort(SortKey.Size); break;
+
+            case Key.F7 when none: RunFKey(7); break;
+
+            case Key.F8 when none:
+            case Key.Delete when none: RunFKey(8); break;
+            case Key.F8 when shift:
+            case Key.Delete when shift: _ = DeleteAsync(true); break;
+
+            case Key.F9 when none: RunFKey(9); break;
+            case Key.F10 when none: RunFKey(10); break;
+
+            case Key.T when ctrl: CycleTheme(); break;
+            case Key.OemPlus when ctrl:
+            case Key.Add when ctrl: ChangeFontSize(+1); break;
+            case Key.OemMinus when ctrl:
+            case Key.Subtract when ctrl: ChangeFontSize(-1); break;
+
+            case Key.G when ctrl: GoTo(); break;
+            case Key.U when ctrl: SwapPanels(); break;
+
+            default: handled = false; break;
+        }
+        if (handled) e.Handled = true;
+    }
+
+    void RunFKey(int n)
+    {
+        switch (n)
+        {
+            case 1: ShowHelp(); break;
+            case 3: ViewCurrent(); break;
+            case 4: EditCurrent(); break;
+            case 5: _ = CopyMoveAsync(false); return;
+            case 6: _ = CopyMoveAsync(true); return;
+            case 7: MakeDir(); break;
+            case 8: _ = DeleteAsync(false); return;
+            case 9: Dialogs.Options(this); break;
+            case 10: Close(); return;
+        }
+        _active.FocusCurrent();
+    }
+
+    // ───────────── команди ─────────────
+
+    void CycleTheme()
+    {
+        var s = AppSettings.Current;
+        s.Theme = ThemeManager.NextThemeId(s.Theme);
+        ThemeManager.ApplyTheme(s.Theme);
+        AppSettings.Save();
+    }
+
+    void ChangeFontSize(int delta)
+    {
+        var s = AppSettings.Current;
+        s.FontSize = Math.Clamp(Math.Round(s.FontSize) + delta, 8, 40);
+        ThemeManager.ApplyFont(this);
+        AppSettings.Save();
+    }
+
+    void ShowHelp() => MessageBox.Show(this, Loc.GetStringForKey("help.text"), Loc.GetStringForKey("help.title"));
+
+    void ViewCurrent()
+    {
+        if (_active.Current is { IsReal: true, IsDir: false } c)
+            Dialogs.View(this, c.FullPath);
+    }
+
+    void EditCurrent()
+    {
+        if (_active.Current is { IsReal: true, IsDir: false } c)
+            StartNotepad(c.FullPath);
+    }
+
+    void StartNotepad(string path)
+    {
+        try { Process.Start(new ProcessStartInfo("notepad.exe", $"\"{path}\"") { UseShellExecute = true }); }
+        catch (Exception ex) { Error(ex.Message); }
+    }
+
+    void Error(string msg) =>
+        MessageBox.Show(this, msg, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+
+    void NewFile()
+    {
+        if (_active.CurrentPath == "") return;
+        var name = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.newFile.title"), Loc.GetStringForKey("cmd.newFile.label"));
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            try
+            {
+                var path = Path.Combine(_active.CurrentPath, name);
+                if (!File.Exists(path)) File.Create(path).Dispose();
+                _active.Reload(name);
+                StartNotepad(path);
+            }
+            catch (Exception ex) { Error(ex.Message); }
+        }
+        _active.FocusCurrent();
+    }
+
+    void Rename()
+    {
+        if (_active.Current is not { IsReal: true } c) return;
+        var name = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.rename.title"), Loc.GetStringForKey("cmd.rename.label"), c.Name);
+        if (!string.IsNullOrWhiteSpace(name) && name != c.Name)
+        {
+            try
+            {
+                var dest = Path.Combine(Path.GetDirectoryName(c.FullPath)!, name);
+                bool existsOther = (File.Exists(dest) || Directory.Exists(dest)) &&
+                                   !string.Equals(dest, c.FullPath, StringComparison.OrdinalIgnoreCase);
+                if (existsOther) throw new IOException(Loc.GetStringForKey("cmd.rename.exists", name));
+                FileOps.Transfer(c.FullPath, dest, move: true, overwrite: false);
+                _active.Reload(name);
+            }
+            catch (Exception ex) { Error(ex.Message); }
+        }
+        _active.FocusCurrent();
+    }
+
+    void MakeDir()
+    {
+        if (_active.CurrentPath == "") return;
+        var name = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.newDir.title"), Loc.GetStringForKey("cmd.newDir.label"));
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(_active.CurrentPath, name));
+                _active.Reload(name.Split('\\', '/')[0]);
+            }
+            catch (Exception ex) { Error(ex.Message); }
+        }
+        _active.FocusCurrent();
+    }
+
+    void GoTo()
+    {
+        var p = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.goto.title"), Loc.GetStringForKey("cmd.goto.label"), _active.CurrentPath);
+        if (!string.IsNullOrWhiteSpace(p))
+        {
+            p = Environment.ExpandEnvironmentVariables(p);
+            if (Directory.Exists(p)) _active.Navigate(p);
+            else Error(Loc.GetStringForKey("panel.dirNotFound", p));
+        }
+        _active.FocusCurrent();
+    }
+
+    void SwapPanels()
+    {
+        string a = LeftPanel.CurrentPath, b = RightPanel.CurrentPath;
+        LeftPanel.Navigate(b);
+        RightPanel.Navigate(a);
+        _active.FocusCurrent();
+    }
+
+    void PickDrive(FilePanel panel)
+    {
+        var menu = new ContextMenu
+        {
+            PlacementTarget = panel,
+            Placement = PlacementMode.Relative,
+            HorizontalOffset = 20,
+            VerticalOffset = 20
+        };
+        foreach (var d in DriveInfo.GetDrives())
+        {
+            string label = d.Name;
+            try { if (d.IsReady) label += $"  [{d.VolumeLabel}]  {d.DriveType}"; } catch { }
+            var item = new MenuItem { Header = label };
+            var root = d.Name;
+            item.Click += (_, _) => panel.Navigate(root);
+            menu.Items.Add(item);
+        }
+        menu.Closed += (_, _) => panel.FocusCurrent();
+        menu.IsOpen = true;
+    }
+
+    // ───────────── файлові операції ─────────────
+
+    async Task CopyMoveAsync(bool move)
+    {
+        var src = _active;
+        var dst = Other;
+        var items = src.GetTargets();
+        if (items.Count == 0) return;
+
+        if (dst.CurrentPath == "")
+        {
+            Error(Loc.GetStringForKey("copy.needDir"));
+            src.FocusCurrent();
+            return;
+        }
+
+        string what = items.Count == 1 ? $"«{items[0].Name}»" : Loc.GetStringForKey("common.itemsCount", items.Count);
+        var input = Dialogs.Prompt(this, Loc.GetStringForKey(move ? "move.title" : "copy.title"),
+            Loc.GetStringForKey(move ? "move.prompt" : "copy.prompt", what), dst.CurrentPath);
+        if (string.IsNullOrWhiteSpace(input)) { src.FocusCurrent(); return; }
+
+        var jobs = new List<(string From, string To)>();
+        try
+        {
+            var target = Path.GetFullPath(Path.Combine(dst.CurrentPath, Environment.ExpandEnvironmentVariables(input)));
+            if (items.Count == 1 && !Directory.Exists(target))
+            {
+                // цільовий шлях — нове ім'я (копія/перейменування)
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                jobs.Add((items[0].FullPath, target));
+            }
+            else
+            {
+                Directory.CreateDirectory(target);
+                foreach (var it in items) jobs.Add((it.FullPath, Path.Combine(target, it.Name)));
+            }
+        }
+        catch (Exception ex) { Error(ex.Message); src.FocusCurrent(); return; }
+
+        bool overwrite = false;
+        bool conflicts = jobs.Any(j =>
+            !string.Equals(Path.GetFullPath(j.From), Path.GetFullPath(j.To), StringComparison.OrdinalIgnoreCase) &&
+            (File.Exists(j.To) || Directory.Exists(j.To)));
+        if (conflicts)
+        {
+            var r = MessageBox.Show(this,
+                Loc.GetStringForKey("overwrite.text"),
+                Loc.GetStringForKey(move ? "op.move" : "op.copy"), MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (r == MessageBoxResult.Cancel) { src.FocusCurrent(); return; }
+            overwrite = r == MessageBoxResult.Yes;
+        }
+
+        var errors = new List<string>();
+        string caption = Loc.GetStringForKey(move ? "op.move" : "op.copy");
+        bool cancelled = await RunOperationAsync(caption, isBytes: true,
+            estimate: ct => FileOps.EstimateBytes(jobs, move, ct),
+            work: ctx =>
+            {
+                ctx.ItemCount = jobs.Count;
+                for (int i = 0; i < jobs.Count; i++)
+                {
+                    ctx.Ct.ThrowIfCancellationRequested();
+                    var job = jobs[i];
+                    ctx.ItemIndex = i + 1;
+                    ctx.CurrentName = Path.GetFileName(job.From);
+                    ctx.Report(force: true);
+                    try { FileOps.Transfer(job.From, job.To, move, overwrite, ctx); }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex) { errors.Add($"{Path.GetFileName(job.From)}: {ex.Message}"); }
+                }
+            });
+
+        if (cancelled) errors.Insert(0, Loc.GetStringForKey("op.cancelledCopy"));
+        if (errors.Count > 0) Error(string.Join("\n", errors.Take(10)));
+        src.Reload();
+        dst.Reload();
+        src.FocusCurrent();
+    }
+
+    /// <summary>
+    /// Виконує роботу у фоні з вікном прогресу (з'являється, якщо операція триває довше ~0,25 с).
+    /// Повертає true, якщо користувач скасував операцію.
+    /// </summary>
+    async Task<bool> RunOperationAsync(string title, bool isBytes, Action<OpContext> work,
+                                       Func<CancellationToken, long>? estimate = null)
+    {
+        using var cts = new CancellationTokenSource();
+        var dlg = new ProgressDialog(this, title, cts);
+        var ctx = new OpContext
+        {
+            Ct = cts.Token,
+            IsBytes = isBytes,
+            Progress = new Progress<OpProgress>(dlg.Update)   // створено в UI-потоці → звіти повертаються в нього
+        };
+
+        bool cancelled = false;
+        var oldTitle = Title;
+        Title = "TwinPane — " + title.ToLowerInvariant() + "…";
+        IsEnabled = false;
+
+        var task = Task.Run(() =>
+        {
+            try
+            {
+                if (estimate != null) ctx.TotalBytes = estimate(cts.Token);
+                work(ctx);
+            }
+            catch (OperationCanceledException) { cancelled = true; }
+        });
+
+        try
+        {
+            if (await Task.WhenAny(task, Task.Delay(250)) != task) dlg.Show();
+            await task;
+        }
+        finally
+        {
+            IsEnabled = true;
+            Title = oldTitle;
+            dlg.Finish();
+        }
+        return cancelled;
+    }
+
+    async Task DeleteAsync(bool permanent)
+    {
+        var panel = _active;
+        var items = panel.GetTargets();
+        if (items.Count == 0) return;
+
+        string what = items.Count == 1 ? $"«{items[0].Name}»" : Loc.GetStringForKey("common.itemsCount", items.Count);
+        string q = Loc.GetStringForKey(permanent ? "delete.confirmPermanent" : "delete.confirmRecycle", what);
+        if (MessageBox.Show(this, q, Loc.GetStringForKey("op.delete"), MessageBoxButton.YesNo,
+                permanent ? MessageBoxImage.Warning : MessageBoxImage.Question) != MessageBoxResult.Yes)
+        {
+            panel.FocusCurrent();
+            return;
+        }
+
+        int idx = panel.CurrentIndex;
+        var errors = new List<string>();
+        bool cancelled = await RunOperationAsync(Loc.GetStringForKey("op.delete"), isBytes: false, work: ctx =>
+        {
+            ctx.ItemCount = items.Count;
+            ctx.TotalBytes = items.Count;
+            for (int i = 0; i < items.Count; i++)
+            {
+                ctx.Ct.ThrowIfCancellationRequested();
+                var it = items[i];
+                ctx.ItemIndex = i + 1;
+                ctx.DoneBytes = i;
+                ctx.CurrentName = it.Name;
+                ctx.Report(force: true);
+                try { FileOps.Delete(it.FullPath, it.IsDir, permanent); }
+                catch (Exception ex) { errors.Add($"{it.Name}: {ex.Message}"); }
+            }
+        });
+
+        if (cancelled) errors.Insert(0, Loc.GetStringForKey("op.cancelledDelete"));
+        if (errors.Count > 0) Error(string.Join("\n", errors.Take(10)));
+        panel.Reload();
+        panel.SelectIndex(idx);
+        if (!ReferenceEquals(panel, Other)) Other.Reload();
+    }
+}
