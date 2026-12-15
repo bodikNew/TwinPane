@@ -627,8 +627,16 @@ public partial class MainWindow : Window
         panel.FocusCurrent();
     }
 
+    /// <summary>7z і RAR відкриваються лише для читання: змінювати можна тільки ZIP.</summary>
+    static void EnsureWritable(FilePanel panel)
+    {
+        if (!ArchiveFs.CanWrite(panel.ArchivePath!))
+            throw new IOException(Loc.GetStringForKey("archive.readOnly"));
+    }
+
     async Task ArchiveCreateAsync(FilePanel panel, string name, bool isDir)
     {
+        EnsureWritable(panel);
         string clean = name.Replace('\\', '/').Trim('/');
         if (clean.Length == 0) return;
         string arch = panel.ArchivePath!;
@@ -642,6 +650,7 @@ public partial class MainWindow : Window
 
     async Task ArchiveRenameAsync(FilePanel panel, FileItem c, string name)
     {
+        EnsureWritable(panel);
         if (name.IndexOfAny(new[] { '/', '\\' }) >= 0) throw new IOException(Loc.GetStringForKey("archive.badName"));
         string arch = panel.ArchivePath!;
         string oldEntry = c.EntryName!;
@@ -652,6 +661,7 @@ public partial class MainWindow : Window
 
     async Task DeleteInArchiveAsync(FilePanel panel, List<FileItem> items)
     {
+        EnsureWritable(panel);
         string what = items.Count == 1 ? $"«{items[0].Name}»" : Loc.GetStringForKey("common.itemsCount", items.Count);
         if (MessageBox.Show(this, Loc.GetStringForKey("delete.confirmPermanent", what), Loc.GetStringForKey("op.delete"),
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
@@ -688,6 +698,14 @@ public partial class MainWindow : Window
         string? sArch = src.ArchivePath;
         bool srcIsArchive = sArch != null;
         bool sameArchive = srcIsArchive && toArchive && string.Equals(sArch, tArch, StringComparison.OrdinalIgnoreCase);
+
+        // 7z і RAR — лише читання: з них можна копіювати (розпаковувати), але не переміщувати і не додавати в них
+        if ((toArchive && !ArchiveFs.CanWrite(tArch)) || (move && srcIsArchive && !ArchiveFs.CanWrite(sArch!)))
+        {
+            Error(Loc.GetStringForKey("archive.readOnly"));
+            src.FocusCurrent();
+            return;
+        }
 
         // кожному елементу — призначення: шлях на диску або повне ім'я запису в архіві
         var jobs = new List<(FileItem Item, string Dest)>();

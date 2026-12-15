@@ -11,6 +11,8 @@
   <ItemGroup>
     <!-- Перегляд зображень (F3): декодування форматів. Нативні бібліотеки Windows приходять разом із пакетом -->
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
+    <!-- Читання архівів 7z і RAR (ZIP обходиться вбудованими засобами .NET) -->
+    <PackageReference Include="SharpCompress" Version="0.37.2" />
   </ItemGroup>
   <ItemGroup>
     <!-- Мовні пакети вшиваємо в exe: збірка лишається одним файлом -->

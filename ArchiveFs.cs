@@ -16,7 +16,14 @@ public static class ArchiveFs
     const int BufSize = 256 * 1024;
     static readonly StringComparison OIC = StringComparison.OrdinalIgnoreCase;
 
-    public static bool IsArchiveName(string name) => name.EndsWith(".zip", OIC);
+    /// <summary>Підтримувані архіви: ZIP (читання й запис) та 7z, RAR (лише читання, SharpCompress).</summary>
+    public static bool IsArchiveName(string name) =>
+        name.EndsWith(".zip", OIC) || name.EndsWith(".7z", OIC) || name.EndsWith(".rar", OIC);
+
+    public static bool IsZip(string path) => path.EndsWith(".zip", OIC);
+
+    /// <summary>Чи можна змінювати архів (додавати, видаляти, перейменувати): лише ZIP.</summary>
+    public static bool CanWrite(string archive) => IsZip(archive);
 
     // ───────────── шляхи ─────────────
 
@@ -75,13 +82,51 @@ public static class ArchiveFs
         catch { return null; }
     }
 
-    static ZipArchive OpenRead(string archive) => ZipFile.Open(archive, ZipArchiveMode.Read, NameEncoding());
-
     static string Norm(string fullName) => fullName.Replace('\\', '/').Trim('/');
 
     static bool IsDirEntry(ZipArchiveEntry e) => e.FullName.EndsWith('/') || e.FullName.EndsWith('\\');
 
     static bool Eq(string a, string b) => string.Equals(a, b, OIC);
+
+    /// <summary>
+    /// Єдиний вигляд записів для читання: ZIP відкривається System.IO.Compression, 7z і RAR — SharpCompress.
+    /// Name — нормалізований (через '/', без крайніх слешів).
+    /// </summary>
+    sealed class ArchiveReader : IDisposable
+    {
+        public sealed record Item(string Name, bool IsDir, long Size, DateTime Time, Func<Stream> Open);
+
+        readonly ZipArchive? _zip;
+        readonly SharpCompress.Archives.IArchive? _other;
+        public List<Item> Items { get; } = new();
+
+        public ArchiveReader(string path)
+        {
+            if (IsZip(path))
+            {
+                _zip = ZipFile.Open(path, ZipArchiveMode.Read, NameEncoding());
+                foreach (var e in _zip.Entries)
+                    Items.Add(new Item(Norm(e.FullName), IsDirEntry(e), e.Length, e.LastWriteTime.DateTime, e.Open));
+            }
+            else
+            {
+                var options = new SharpCompress.Readers.ReaderOptions();
+                var enc = NameEncoding();
+                if (enc != null) options.ArchiveEncoding = new SharpCompress.Common.ArchiveEncoding { Default = enc };
+
+                _other = SharpCompress.Archives.ArchiveFactory.Open(path, options);
+                foreach (var e in _other.Entries)
+                    Items.Add(new Item(Norm(e.Key ?? ""), e.IsDirectory, e.Size,
+                                       e.LastModifiedTime ?? new DateTime(1980, 1, 1), e.OpenEntryStream));
+            }
+        }
+
+        public void Dispose()
+        {
+            _zip?.Dispose();
+            _other?.Dispose();
+        }
+    }
 
     /// <summary>Елементи каталогу inner усередині архіву (без запису «..», без сортування).</summary>
     public static List<FileItem> List(string archive, string inner)
@@ -90,21 +135,20 @@ public static class ArchiveFs
         var dirs = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         var files = new List<FileItem>();
 
-        using var zip = OpenRead(archive);
-        foreach (var e in zip.Entries)
+        using var reader = new ArchiveReader(archive);
+        foreach (var e in reader.Items)
         {
-            string name = Norm(e.FullName);
+            string name = e.Name;
             if (name.Length == 0 || !name.StartsWith(prefix, OIC)) continue;
 
             string rest = name[prefix.Length..];
             if (rest.Length == 0) continue;
 
-            DateTime time = e.LastWriteTime.DateTime;
             int slash = rest.IndexOf('/');
-            if (slash >= 0 || IsDirEntry(e))
+            if (slash >= 0 || e.IsDir)
             {
                 string dir = slash >= 0 ? rest[..slash] : rest;
-                if (!dirs.TryGetValue(dir, out var old) || time > old) dirs[dir] = time;
+                if (!dirs.TryGetValue(dir, out var old) || e.Time > old) dirs[dir] = e.Time;
             }
             else
             {
@@ -114,8 +158,8 @@ public static class ArchiveFs
                     Ext = Path.GetExtension(rest).TrimStart('.'),
                     FullPath = Combine(archive, JoinInner(inner, rest)),
                     EntryName = JoinInner(inner, rest),
-                    Size = e.Length,
-                    Modified = time
+                    Size = e.Size,
+                    Modified = e.Time
                 });
             }
         }
@@ -140,44 +184,35 @@ public static class ArchiveFs
     public static bool DirExists(string archive, string inner)
     {
         if (inner.Length == 0) return true;
-        using var zip = OpenRead(archive);
-        return zip.Entries.Any(e =>
-        {
-            string n = Norm(e.FullName);
-            return n.StartsWith(inner + "/", OIC) || (IsDirEntry(e) && Eq(n, inner));
-        });
+        using var reader = new ArchiveReader(archive);
+        return reader.Items.Any(e => e.Name.StartsWith(inner + "/", OIC) || (e.IsDir && Eq(e.Name, inner)));
     }
 
     /// <summary>Чи є в архіві елемент (файл або каталог) з таким іменем.</summary>
     public static bool EntryExists(string archive, string entry)
     {
-        using var zip = OpenRead(archive);
-        return zip.Entries.Any(e =>
-        {
-            string n = Norm(e.FullName);
-            return Eq(n, entry) || n.StartsWith(entry + "/", OIC);
-        });
+        using var reader = new ArchiveReader(archive);
+        return reader.Items.Any(e => Eq(e.Name, entry) || e.Name.StartsWith(entry + "/", OIC));
     }
 
     /// <summary>Сумарний розмір (розпакований) вибраних елементів — для смуги прогресу.</summary>
     public static long SizeOf(string archive, IList<(string Entry, bool IsDir)> items, CancellationToken ct)
     {
         long total = 0;
-        using var zip = OpenRead(archive);
-        foreach (var e in zip.Entries)
+        using var reader = new ArchiveReader(archive);
+        foreach (var e in reader.Items)
         {
             ct.ThrowIfCancellationRequested();
-            if (IsDirEntry(e)) continue;
-            string n = Norm(e.FullName);
+            if (e.IsDir) continue;
             foreach (var (entry, isDir) in items)
             {
-                if (Eq(n, entry) || (isDir && n.StartsWith(entry + "/", OIC))) { total += e.Length; break; }
+                if (Eq(e.Name, entry) || (isDir && e.Name.StartsWith(entry + "/", OIC))) { total += e.Size; break; }
             }
         }
         return total;
     }
 
-    // ───────────── розпакування ─────────────
+    // ───────────── розпаковування ─────────────
 
     static string SafeJoin(string root, string rel)
     {
@@ -202,11 +237,11 @@ public static class ArchiveFs
     }
 
     /// <summary>Розпаковує один файл через тимчасовий файл. false — пропущено (вже існує, а перезапис не дозволено).</summary>
-    static bool ExtractFile(ZipArchiveEntry e, string dest, bool overwrite, OpContext ctx)
+    static bool ExtractFile(ArchiveReader.Item e, string dest, bool overwrite, OpContext ctx)
     {
         if (File.Exists(dest) && !overwrite) return false;
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-        ctx.CurrentName = e.Name;
+        ctx.CurrentName = LastSegment(e.Name);
 
         string tmp = dest + ".twinpane-tmp";
         try
@@ -215,7 +250,7 @@ public static class ArchiveFs
             using (var to = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
                 CopyStream(from, to, ctx);
 
-            try { File.SetLastWriteTime(tmp, e.LastWriteTime.DateTime); } catch { }
+            try { File.SetLastWriteTime(tmp, e.Time); } catch { }
             if (File.Exists(dest)) File.SetAttributes(dest, FileAttributes.Normal);
             File.Move(tmp, dest, overwrite);
             return true;
@@ -236,8 +271,8 @@ public static class ArchiveFs
                                  bool overwrite, OpContext ctx, List<string> errs)
     {
         var done = new bool[jobs.Count];
-        using var zip = OpenRead(archive);
-        var all = zip.Entries.Select(e => (E: e, N: Norm(e.FullName), D: IsDirEntry(e))).ToList();
+        using var reader = new ArchiveReader(archive);
+        var all = reader.Items;
 
         for (int i = 0; i < jobs.Count; i++)
         {
@@ -253,25 +288,25 @@ public static class ArchiveFs
             {
                 if (!isDir)
                 {
-                    var hit = all.FirstOrDefault(x => !x.D && Eq(x.N, entry));
-                    if (hit.E == null) throw new FileNotFoundException(entry);
-                    if (!ExtractFile(hit.E, dest, overwrite, ctx)) skipped = true;
+                    var hit = all.FirstOrDefault(x => !x.IsDir && Eq(x.Name, entry));
+                    if (hit == null) throw new FileNotFoundException(entry);
+                    if (!ExtractFile(hit, dest, overwrite, ctx)) skipped = true;
                 }
                 else
                 {
                     Directory.CreateDirectory(dest);
                     string pre = entry + "/";
-                    foreach (var x in all.Where(x => x.N.StartsWith(pre, OIC)))
+                    foreach (var x in all.Where(x => x.Name.StartsWith(pre, OIC)))
                     {
                         ctx.Ct.ThrowIfCancellationRequested();
                         try
                         {
-                            string target = SafeJoin(dest, x.N[pre.Length..]);
-                            if (x.D) Directory.CreateDirectory(target);
-                            else if (!ExtractFile(x.E, target, overwrite, ctx)) skipped = true;
+                            string target = SafeJoin(dest, x.Name[pre.Length..]);
+                            if (x.IsDir) Directory.CreateDirectory(target);
+                            else if (!ExtractFile(x, target, overwrite, ctx)) skipped = true;
                         }
                         catch (OperationCanceledException) { throw; }
-                        catch (Exception ex) { errs.Add($"{x.N}: {ex.Message}"); }
+                        catch (Exception ex) { errs.Add($"{x.Name}: {ex.Message}"); }
                     }
                 }
             }
