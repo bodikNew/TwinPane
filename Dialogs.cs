@@ -51,16 +51,18 @@ public static class Dialogs
     public static void Options(Window owner)
     {
         var settings = AppSettings.Current;
-        var backup = (settings.Theme, settings.FontFamily, settings.FontSize, settings.MonoOnly, settings.Language, settings.ShowHidden);
+        var backup = (settings.Theme, settings.FontFamily, settings.FontSize, settings.MonoOnly, settings.Language, settings.ShowHidden, settings.ArchiveCodePage);
         bool init = true;
 
         Window win = null!;
-        TextBlock lblLang = null!, lblTheme = null!, lblFont = null!, lblSize = null!;
+        TextBlock lblLang = null!, lblTheme = null!, lblFont = null!, lblSize = null!, lblEnc = null!;
 
         var langBox = new ComboBox { ItemsSource = Loc.Languages, DisplayMemberPath = "Name", SelectedValuePath = "Id" };
         langBox.SelectedValue = Loc.Current;
         var themeBox = new ComboBox { ItemsSource = ThemeManager.All, DisplayMemberPath = "Title", SelectedValuePath = "Id" };
         themeBox.SelectedValue = settings.Theme;
+        var encBox = new ComboBox { ItemsSource = ArchiveEncodingInfo.All, DisplayMemberPath = "Title", SelectedValuePath = "Id" };
+        encBox.SelectedValue = settings.ArchiveCodePage;
         var monoCheck = new CheckBox { Content = Loc.GetStringForKey("options.mono"), IsChecked = settings.MonoOnly };
         var hiddenCheck = new CheckBox { Content = Loc.GetStringForKey("options.showHidden"), IsChecked = settings.ShowHidden };
         var fontBox = new ComboBox();
@@ -93,11 +95,15 @@ public static class Dialogs
             lblSize.Text = Loc.GetStringForKey("options.size");
             monoCheck.Content = Loc.GetStringForKey("options.mono");
             hiddenCheck.Content = Loc.GetStringForKey("options.showHidden");
+            lblEnc.Text = Loc.GetStringForKey("options.archiveEncoding");
             ok.Content = Loc.GetStringForKey("common.ok");
             cancel.Content = Loc.GetStringForKey("common.cancel");
             themeBox.ItemsSource = null;
             themeBox.ItemsSource = ThemeManager.All;
             themeBox.SelectedValue = settings.Theme;
+            encBox.ItemsSource = null;
+            encBox.ItemsSource = ArchiveEncodingInfo.All;
+            encBox.SelectedValue = settings.ArchiveCodePage;
             init = prev;
         }
 
@@ -122,6 +128,10 @@ public static class Dialogs
         };
         monoCheck.Click += (_, _) => { settings.MonoOnly = monoCheck.IsChecked == true; FillFonts(); };
         hiddenCheck.Click += (_, _) => settings.ShowHidden = hiddenCheck.IsChecked == true;
+        encBox.SelectionChanged += (_, _) =>
+        {
+            if (encBox.SelectedValue is int id) settings.ArchiveCodePage = id;
+        };
 
         FillFonts();
         var sizes = new List<double> { 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32 };
@@ -134,7 +144,7 @@ public static class Dialogs
         var grid = new Grid { Margin = new Thickness(14) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 7; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 0; i < 8; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         TextBlock Row(int r, string label, FrameworkElement c)
         {
@@ -153,6 +163,7 @@ public static class Dialogs
         Row(3, "", monoCheck);
         lblSize = Row(4, Loc.GetStringForKey("options.size"), sizeBox);
         Row(5, "", hiddenCheck);
+        lblEnc = Row(6, Loc.GetStringForKey("options.archiveEncoding"), encBox);
 
         var buttons = new StackPanel
         {
@@ -160,7 +171,7 @@ public static class Dialogs
             HorizontalAlignment = HorizontalAlignment.Right,
             Children = { ok, cancel }
         };
-        Grid.SetRow(buttons, 6);
+        Grid.SetRow(buttons, 7);
         Grid.SetColumnSpan(buttons, 2);
         grid.Children.Add(buttons);
 
@@ -183,7 +194,7 @@ public static class Dialogs
         }
         else
         {
-            (settings.Theme, settings.FontFamily, settings.FontSize, settings.MonoOnly, settings.Language, settings.ShowHidden) = backup;
+            (settings.Theme, settings.FontFamily, settings.FontSize, settings.MonoOnly, settings.Language, settings.ShowHidden, settings.ArchiveCodePage) = backup;
             Loc.SetLanguage(settings.Language);
             ThemeManager.ApplyTheme(settings.Theme);
             ThemeManager.ApplyFont(owner);

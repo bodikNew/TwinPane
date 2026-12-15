@@ -17,6 +17,9 @@ public class AppSettings
     /// <summary>Показувати приховані та системні файли (за замовчуванням ні).</summary>
     public bool ShowHidden { get; set; } = false;
 
+    /// <summary>Кодова сторінка імен у ZIP без прапорця UTF-8 (старі архіви): 0 — авто, 866, 1251.</summary>
+    public int ArchiveCodePage { get; set; } = 0;
+
     // Стан вікна (у device-independent одиницях WPF). null — ще ні разу не зберігалось.
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }
@@ -200,4 +203,18 @@ public static class ThemeManager
         if (!names.Contains(include)) names.Insert(0, include);
         return names;
     }
+}
+
+/// <summary>Варіант кодування імен у ZIP для списку в діалозі опцій.</summary>
+public record ArchiveEncodingInfo(int Id)
+{
+    public static List<ArchiveEncodingInfo> All { get; } = new() { new(0), new(866), new(1251) };
+
+    public string Title => Id switch
+    {
+        0 => Loc.GetStringForKey("options.encAuto"),
+        866 => "866 (DOS)",
+        1251 => "1251 (Windows)",
+        _ => Id.ToString()
+    };
 }

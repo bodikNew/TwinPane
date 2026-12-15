@@ -18,6 +18,17 @@ public partial class FilePanel : UserControl
     public string CurrentPath { get; private set; } = "";
     public event Action<FilePanel>? PanelActivated;
 
+    /// <summary>Enter / подвійний клік на файлі всередині архіву: MainWindow розпакує його й відкриє.</summary>
+    public event Action<FilePanel, FileItem>? ArchiveFileActivated;
+
+    /// <summary>Якщо панель показує вміст ZIP — шлях до файлу архіву, інакше null.</summary>
+    public string? ArchivePath { get; private set; }
+
+    /// <summary>Шлях усередині архіву (через '/', без крайніх слешів); порожній — корінь архіву.</summary>
+    public string InnerPath { get; private set; } = "";
+
+    public bool IsArchive => ArchivePath != null;
+
     public static readonly DependencyProperty IsActivePanelProperty =
         DependencyProperty.Register(nameof(IsActivePanel), typeof(bool), typeof(FilePanel), new PropertyMetadata(false));
 
@@ -96,6 +107,8 @@ public partial class FilePanel : UserControl
         bool hadFocus = IsKeyboardFocusWithin;
         var list = new List<FileItem>();
         string newPath;
+        string? newArchive = null;
+        string newInner = "";
 
         try
         {
@@ -108,6 +121,21 @@ public partial class FilePanel : UserControl
                     try { if (d.IsReady) free = d.AvailableFreeSpace; } catch { }
                     list.Add(new FileItem { Name = d.Name, FullPath = d.Name, IsDir = true, IsDrive = true, Size = free });
                 }
+            }
+            else if (ArchiveFs.TrySplit(path, out var arch, out var inner))
+            {
+                // ZIP як віртуальний каталог
+                if (!ArchiveFs.DirExists(arch, inner))
+                    throw new DirectoryNotFoundException(Loc.GetStringForKey("panel.dirNotFound", path));
+                newPath = ArchiveFs.Combine(arch, inner);
+                newArchive = arch;
+                newInner = inner;
+
+                string parentPath = inner.Length == 0
+                    ? Path.GetDirectoryName(arch) ?? ""
+                    : ArchiveFs.Combine(arch, inner.Contains('/') ? inner[..inner.LastIndexOf('/')] : "");
+                list.Add(new FileItem { Name = "..", FullPath = parentPath, IsDir = true, IsUp = true });
+                list.AddRange(Sort(ArchiveFs.List(arch, inner)));
             }
             else
             {
@@ -160,6 +188,8 @@ public partial class FilePanel : UserControl
         }
 
         CurrentPath = newPath;
+        ArchivePath = newArchive;
+        InnerPath = newInner;
         Items = new ObservableCollection<FileItem>(list);
         Lv.ItemsSource = Items;
         PathText.Text = newPath == "" ? Loc.GetStringForKey("panel.drives") : newPath;
@@ -177,7 +207,7 @@ public partial class FilePanel : UserControl
     {
         var p = CurrentPath;
         var name = select ?? Current?.Name;
-        while (p != "" && !Directory.Exists(p))
+        while (p != "" && !ArchiveFs.PathExists(p))
             p = Directory.GetParent(p)?.FullName ?? "";
         Navigate(p, name, keepMarks);
     }
@@ -195,6 +225,8 @@ public partial class FilePanel : UserControl
         if (it == null) return;
         if (it.IsUp) { GoUp(); return; }
         if (it.IsDir) { Navigate(it.FullPath); return; }
+        if (IsArchive) { ArchiveFileActivated?.Invoke(this, it); return; }   // розпакувати й відкрити
+        if (ArchiveFs.IsArchiveName(it.Name)) { Navigate(it.FullPath); return; }   // .zip відкриваємо як каталог
         try
         {
             Process.Start(new ProcessStartInfo(it.FullPath) { UseShellExecute = true });
@@ -333,7 +365,10 @@ public partial class FilePanel : UserControl
 
             case Key.Enter when m == ModifierKeys.Shift:
                 if (CurrentPath != "")
-                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{CurrentPath}\"") { UseShellExecute = true });
+                {
+                    var shown = IsArchive ? Path.GetDirectoryName(ArchivePath)! : CurrentPath;
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"\"{shown}\"") { UseShellExecute = true });
+                }
                 e.Handled = true;
                 break;
 

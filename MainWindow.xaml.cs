@@ -24,6 +24,9 @@ public partial class MainWindow : Window
 
         LeftPanel.PanelActivated += SetActive;
         RightPanel.PanelActivated += SetActive;
+        LeftPanel.ArchiveFileActivated += OnArchiveFile;
+        RightPanel.ArchiveFileActivated += OnArchiveFile;
+        ArchiveFs.CleanTemp();   // залишки розпакованих файлів від попереднього запуску
 
         Loaded += (_, _) =>
         {
@@ -109,6 +112,7 @@ public partial class MainWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         SaveSession();
+        ArchiveFs.CleanTemp();
         base.OnClosing(e);
     }
 
@@ -211,8 +215,10 @@ public partial class MainWindow : Window
             case 9:
             {
                 bool hiddenBefore = AppSettings.Current.ShowHidden;
+                int encBefore = AppSettings.Current.ArchiveCodePage;
                 Dialogs.Options(this);
-                if (hiddenBefore != AppSettings.Current.ShowHidden) ReloadBoth();
+                if (hiddenBefore != AppSettings.Current.ShowHidden || encBefore != AppSettings.Current.ArchiveCodePage)
+                    ReloadBoth();
                 break;
             }
             case 10: Close(); return;
@@ -283,6 +289,13 @@ public partial class MainWindow : Window
     {
         if (_active.Current is not { IsReal: true, IsDir: false } c) return;
 
+        if (_active.IsArchive)
+        {
+            var panel = _active;
+            RunSafe(() => ViewArchiveItemAsync(panel, c));
+            return;
+        }
+
         if (ImageViewer.IsImage(c.Ext))
         {
             // ←/→ у переглядачі перемикають зображення поточного каталогу в порядку панелі
@@ -303,6 +316,7 @@ public partial class MainWindow : Window
 
     void EditCurrent()
     {
+        if (_active.IsArchive) { Error(Loc.GetStringForKey("archive.noEdit")); return; }
         if (_active.Current is { IsReal: true, IsDir: false } c)
             StartNotepad(c.FullPath);
     }
@@ -322,6 +336,12 @@ public partial class MainWindow : Window
         var name = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.newFile.title"), Loc.GetStringForKey("cmd.newFile.label"));
         if (!string.IsNullOrWhiteSpace(name))
         {
+            if (_active.IsArchive)
+            {
+                var ap = _active;
+                RunSafe(() => ArchiveCreateAsync(ap, name, isDir: false));
+                return;
+            }
             try
             {
                 var path = Path.Combine(_active.CurrentPath, name);
@@ -340,6 +360,12 @@ public partial class MainWindow : Window
         var name = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.rename.title"), Loc.GetStringForKey("cmd.rename.label"), c.Name);
         if (!string.IsNullOrWhiteSpace(name) && name != c.Name)
         {
+            if (_active.IsArchive)
+            {
+                var ap = _active;
+                RunSafe(() => ArchiveRenameAsync(ap, c, name));
+                return;
+            }
             try
             {
                 var dest = Path.Combine(Path.GetDirectoryName(c.FullPath)!, name);
@@ -360,6 +386,12 @@ public partial class MainWindow : Window
         var name = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.newDir.title"), Loc.GetStringForKey("cmd.newDir.label"));
         if (!string.IsNullOrWhiteSpace(name))
         {
+            if (_active.IsArchive)
+            {
+                var ap = _active;
+                RunSafe(() => ArchiveCreateAsync(ap, name, isDir: true));
+                return;
+            }
             try
             {
                 Directory.CreateDirectory(Path.Combine(_active.CurrentPath, name));
@@ -376,7 +408,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(p))
         {
             p = Environment.ExpandEnvironmentVariables(p);
-            if (Directory.Exists(p)) _active.Navigate(p);
+            if (ArchiveFs.PathExists(p)) _active.Navigate(p);
             else Error(Loc.GetStringForKey("panel.dirNotFound", p));
         }
         _active.FocusCurrent();
@@ -432,6 +464,16 @@ public partial class MainWindow : Window
         var input = Dialogs.Prompt(this, Loc.GetStringForKey(move ? "move.title" : "copy.title"),
             Loc.GetStringForKey(move ? "move.prompt" : "copy.prompt", what), dst.CurrentPath);
         if (string.IsNullOrWhiteSpace(input)) { src.FocusCurrent(); return; }
+
+        // ZIP: джерело або призначення всередині архіву — окрема гілка
+        string fullTarget;
+        try { fullTarget = Path.GetFullPath(Path.Combine(dst.CurrentPath, Environment.ExpandEnvironmentVariables(input))); }
+        catch (Exception ex) { Error(ex.Message); src.FocusCurrent(); return; }
+        if (src.IsArchive || ArchiveFs.TrySplit(fullTarget, out _, out _))
+        {
+            await ArchiveCopyMoveAsync(move, src, items, fullTarget);
+            return;
+        }
 
         var jobs = new List<(string From, string To)>();
         try
@@ -538,11 +580,245 @@ public partial class MainWindow : Window
         return cancelled;
     }
 
+    // ───────────── ZIP як віртуальний каталог ─────────────
+
+    /// <summary>Розпаковує файл з архіву в тимчасову папку (з прогресом). null — скасовано.</summary>
+    async Task<string?> ExtractToTempAsync(FilePanel panel, FileItem c)
+    {
+        string arch = panel.ArchivePath!;
+        string entry = c.EntryName!;
+        string? result = null;
+        bool cancelled = await RunOperationAsync(Loc.GetStringForKey("op.extract"), isBytes: true, work: ctx =>
+        {
+            ctx.ItemCount = 1;
+            ctx.ItemIndex = 1;
+            ctx.TotalBytes = c.Size;
+            result = ArchiveFs.ExtractToTemp(arch, entry, ctx);
+        });
+        return cancelled ? null : result;
+    }
+
+    async Task ViewArchiveItemAsync(FilePanel panel, FileItem c)
+    {
+        var temp = await ExtractToTempAsync(panel, c);
+        if (temp != null)
+        {
+            if (ImageViewer.IsImage(c.Ext)) ImageViewer.Show(this, temp, new[] { temp });
+            else Dialogs.View(this, temp);
+        }
+        panel.FocusCurrent();
+    }
+
+    void OnArchiveFile(FilePanel panel, FileItem it) => RunSafe(async () =>
+    {
+        var temp = await ExtractToTempAsync(panel, it);
+        if (temp != null) Process.Start(new ProcessStartInfo(temp) { UseShellExecute = true });
+        panel.FocusCurrent();
+    });
+
+    /// <summary>Виконує зміну архіву у фоні, потім перечитує панелі.</summary>
+    async Task ArchiveModifyAsync(FilePanel panel, Action<OpContext> work, string? select)
+    {
+        var errors = new List<string>();
+        await RunOperationAsync(Loc.GetStringForKey("op.archive"), isBytes: true, errors: errors, work: work);
+        ShowErrors(errors);
+        panel.Reload(select);
+        if (!ReferenceEquals(panel, Other)) Other.Reload();
+        panel.FocusCurrent();
+    }
+
+    async Task ArchiveCreateAsync(FilePanel panel, string name, bool isDir)
+    {
+        string clean = name.Replace('\\', '/').Trim('/');
+        if (clean.Length == 0) return;
+        string arch = panel.ArchivePath!;
+        string entry = ArchiveFs.JoinInner(panel.InnerPath, clean);
+        await ArchiveModifyAsync(panel, ctx =>
+        {
+            if (isDir) ArchiveFs.MakeDir(arch, entry, ctx);
+            else ArchiveFs.NewFile(arch, entry, ctx);
+        }, clean.Split('/')[0]);
+    }
+
+    async Task ArchiveRenameAsync(FilePanel panel, FileItem c, string name)
+    {
+        if (name.IndexOfAny(new[] { '/', '\\' }) >= 0) throw new IOException(Loc.GetStringForKey("archive.badName"));
+        string arch = panel.ArchivePath!;
+        string oldEntry = c.EntryName!;
+        string newEntry = ArchiveFs.JoinInner(panel.InnerPath, name);
+        bool isDir = c.IsDir;
+        await ArchiveModifyAsync(panel, ctx => ArchiveFs.Rename(arch, oldEntry, isDir, newEntry, ctx), name);
+    }
+
+    async Task DeleteInArchiveAsync(FilePanel panel, List<FileItem> items)
+    {
+        string what = items.Count == 1 ? $"«{items[0].Name}»" : Loc.GetStringForKey("common.itemsCount", items.Count);
+        if (MessageBox.Show(this, Loc.GetStringForKey("delete.confirmPermanent", what), Loc.GetStringForKey("op.delete"),
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        {
+            panel.FocusCurrent();
+            return;
+        }
+
+        string arch = panel.ArchivePath!;
+        var entries = items.Select(i => (i.EntryName!, i.IsDir)).ToList();
+        int idx = panel.CurrentIndex;
+        var errors = new List<string>();
+        await RunOperationAsync(Loc.GetStringForKey("op.delete"), isBytes: false, errors: errors, work: ctx =>
+        {
+            ctx.ItemCount = entries.Count;
+            ctx.TotalBytes = entries.Count;
+            ArchiveFs.DeleteEntries(arch, entries, ctx);
+        });
+
+        ShowErrors(errors);
+        panel.Reload(keepMarks: false);
+        panel.SelectIndex(idx);
+        if (!ReferenceEquals(panel, Other)) Other.Reload();
+    }
+
+    /// <summary>
+    /// Копіювання / переміщення, де джерело або призначення — ZIP: розпакування на диск, додавання з диска,
+    /// або (між архівами) через тимчасову папку. При «переміщенні» джерело видаляється лише для тих елементів,
+    /// які оброблено повністю.
+    /// </summary>
+    async Task ArchiveCopyMoveAsync(bool move, FilePanel src, List<FileItem> items, string target)
+    {
+        bool toArchive = ArchiveFs.TrySplit(target, out var tArch, out var tInner);
+        string? sArch = src.ArchivePath;
+        bool srcIsArchive = sArch != null;
+        bool sameArchive = srcIsArchive && toArchive && string.Equals(sArch, tArch, StringComparison.OrdinalIgnoreCase);
+
+        // кожному елементу — призначення: шлях на диску або повне ім'я запису в архіві
+        var jobs = new List<(FileItem Item, string Dest)>();
+        try
+        {
+            bool targetIsDir = toArchive ? ArchiveFs.DirExists(tArch, tInner) : Directory.Exists(target);
+            bool single = items.Count == 1 && !targetIsDir;   // цільовий шлях — нове ім'я
+            if (!toArchive) Directory.CreateDirectory(single ? Path.GetDirectoryName(target)! : target);
+
+            foreach (var it in items)
+            {
+                string dest = toArchive
+                    ? (single ? tInner : ArchiveFs.JoinInner(tInner, it.Name))
+                    : (single ? target : Path.Combine(target, it.Name));
+
+                if (sameArchive)
+                {
+                    if (string.Equals(it.EntryName, dest, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (it.IsDir && (dest + "/").StartsWith(it.EntryName + "/", StringComparison.OrdinalIgnoreCase))
+                        throw new IOException(Loc.GetStringForKey("fileops.selfCopy"));
+                }
+                jobs.Add((it, dest));
+            }
+        }
+        catch (Exception ex) { Error(ex.Message); src.FocusCurrent(); return; }
+
+        if (jobs.Count == 0) { src.FocusCurrent(); return; }
+
+        bool overwrite = false;
+        bool conflicts = jobs.Any(j => toArchive
+            ? ArchiveFs.EntryExists(tArch, j.Dest)
+            : (File.Exists(j.Dest) || Directory.Exists(j.Dest)));
+        if (conflicts)
+        {
+            var r = MessageBox.Show(this, Loc.GetStringForKey("overwrite.text"),
+                Loc.GetStringForKey(move ? "op.move" : "op.copy"), MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (r == MessageBoxResult.Cancel) { src.FocusCurrent(); return; }
+            overwrite = r == MessageBoxResult.Yes;
+        }
+
+        var errors = new List<string>();
+
+        long Estimate(CancellationToken ct)
+        {
+            long total = 0;
+            if (srcIsArchive)
+            {
+                total = ArchiveFs.SizeOf(sArch!, jobs.Select(j => (j.Item.EntryName!, j.Item.IsDir)).ToList(), ct);
+                if (toArchive) total *= 2;   // розпакування + додавання
+            }
+            else
+            {
+                foreach (var j in jobs) total += FileOps.SizeOf(j.Item.FullPath, ct);
+            }
+            return total;
+        }
+
+        void DeleteDone(bool[] done, OpContext ctx)
+        {
+            var del = jobs.Where((_, i) => done[i]).Select(j => (j.Item.EntryName!, j.Item.IsDir)).ToList();
+            if (del.Count > 0) ArchiveFs.DeleteEntries(sArch!, del, ctx);
+        }
+
+        void Work(OpContext ctx)
+        {
+            ctx.ItemCount = jobs.Count;
+
+            if (srcIsArchive && !toArchive)
+            {
+                // архів → диск
+                var extractJobs = jobs.Select(j => (j.Item.EntryName!, j.Item.IsDir, j.Dest)).ToList();
+                var done = ArchiveFs.Extract(sArch!, extractJobs, overwrite, ctx, errors);
+                if (move) DeleteDone(done, ctx);
+            }
+            else if (!srcIsArchive)
+            {
+                // диск → архів
+                var addJobs = jobs.Select(j => (j.Item.FullPath, j.Dest)).ToList();
+                var done = ArchiveFs.AddFiles(tArch, addJobs, overwrite, ctx, errors);
+                if (move)
+                {
+                    for (int i = 0; i < jobs.Count; i++)
+                    {
+                        if (!done[i]) continue;
+                        try { FileOps.Delete(jobs[i].Item.FullPath, jobs[i].Item.IsDir, permanent: true, ctx); }
+                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex) { errors.Add($"{jobs[i].Item.Name}: {ex.Message}"); }
+                    }
+                }
+            }
+            else
+            {
+                // архів → архів: через тимчасову папку
+                string stage = ArchiveFs.NewStageDir();
+                try
+                {
+                    var extractJobs = jobs.Select(j => (j.Item.EntryName!, j.Item.IsDir, Path.Combine(stage, j.Item.Name))).ToList();
+                    var extracted = ArchiveFs.Extract(sArch!, extractJobs, true, ctx, errors);
+
+                    var idx = Enumerable.Range(0, jobs.Count).Where(i => extracted[i]).ToList();
+                    var addJobs = idx.Select(i => (extractJobs[i].Item3, jobs[i].Dest)).ToList();
+                    var added = ArchiveFs.AddFiles(tArch, addJobs, overwrite, ctx, errors);
+
+                    if (move)
+                    {
+                        var ok = new bool[jobs.Count];
+                        for (int k = 0; k < idx.Count; k++) ok[idx[k]] = added[k];
+                        DeleteDone(ok, ctx);
+                    }
+                }
+                finally { ArchiveFs.DeleteStage(stage); }
+            }
+        }
+
+        string caption = Loc.GetStringForKey(move ? "op.move" : "op.copy");
+        bool cancelled = await RunOperationAsync(caption, isBytes: true, errors: errors, estimate: Estimate, work: Work);
+
+        if (cancelled) errors.Insert(0, Loc.GetStringForKey("op.cancelledCopy"));
+        ShowErrors(errors);
+        src.Reload(keepMarks: false);
+        if (!ReferenceEquals(src, Other)) Other.Reload();
+        src.FocusCurrent();
+    }
+
     async Task DeleteAsync(bool permanent)
     {
         var panel = _active;
         var items = panel.GetTargets();
         if (items.Count == 0) return;
+
+        if (panel.IsArchive) { await DeleteInArchiveAsync(panel, items); return; }
 
         string what = items.Count == 1 ? $"«{items[0].Name}»" : Loc.GetStringForKey("common.itemsCount", items.Count);
         string q = Loc.GetStringForKey(permanent ? "delete.confirmPermanent" : "delete.confirmRecycle", what);

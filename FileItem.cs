@@ -14,6 +14,9 @@ public class FileItem : INotifyPropertyChanged
     public long Size { get; init; }
     public DateTime Modified { get; init; }
 
+    /// <summary>Ім'я запису всередині ZIP (через '/'); null для елементів файлової системи.</summary>
+    public string? EntryName { get; init; }
+
     /// <summary>Не ".." і не диск — тобто з елементом можна щось робити.</summary>
     public bool IsReal => !IsUp && !IsDrive;
 

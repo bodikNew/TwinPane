@@ -55,7 +55,7 @@ public static class FileOps
     static bool IsInside(string child, string parent) =>
         (Full(child) + "\\").StartsWith(Full(parent) + "\\", StringComparison.OrdinalIgnoreCase);
 
-    static bool IsReparse(string p)
+    internal static bool IsReparse(string p)
     {
         try { return (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0; }
         catch { return false; }
@@ -84,7 +84,7 @@ public static class FileOps
         return total;
     }
 
-    static long SizeOf(string path, CancellationToken ct)
+    public static long SizeOf(string path, CancellationToken ct)
     {
         if (File.Exists(path))
         {
