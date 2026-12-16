@@ -22,8 +22,18 @@ public static class ArchiveFs
 
     public static bool IsZip(string path) => path.EndsWith(".zip", OIC);
 
-    /// <summary>Чи можна змінювати архів (додавати, видаляти, перейменувати): лише ZIP.</summary>
-    public static bool CanWrite(string archive) => IsZip(archive);
+    /// <summary>
+    /// Чому архів не можна змінювати (додавати, видаляти, перейменувати); null — можна.
+    /// Змінювати можна лише ZIP без шифрування: .NET не вміє переписувати зашифровані записи.
+    /// </summary>
+    public static string? ReadOnlyReason(string archive)
+    {
+        if (!IsZip(archive)) return Loc.GetStringForKey("archive.readOnly");
+        if (ZipHasEncryption(archive)) return Loc.GetStringForKey("archive.encryptedReadOnly");
+        return null;
+    }
+
+    public static bool CanWrite(string archive) => ReadOnlyReason(archive) == null;
 
     // ───────────── шляхи ─────────────
 
@@ -69,6 +79,7 @@ public static class ArchiveFs
             if (TrySplit(path, out var archive, out var inner)) return DirExists(archive, inner);
             return Directory.Exists(path);
         }
+        catch (ArchivePasswordException) { return true; }   // архів є, просто потрібен пароль
         catch { return false; }
     }
 
@@ -94,7 +105,7 @@ public static class ArchiveFs
     /// </summary>
     sealed class ArchiveReader : IDisposable
     {
-        public sealed record Item(string Name, bool IsDir, long Size, DateTime Time, Func<Stream> Open);
+        public sealed record Item(string Name, bool IsDir, long Size, DateTime Time, bool Encrypted, Func<Stream> Open);
 
         readonly ZipArchive? _zip;
         readonly SharpCompress.Archives.IArchive? _other;
@@ -102,22 +113,53 @@ public static class ArchiveFs
 
         public ArchiveReader(string path)
         {
-            if (IsZip(path))
+            string? password = ArchivePasswords.Get(path);
+
+            // звичайний ZIP читаємо вбудованими засобами .NET; усе інше (7z, RAR, зашифрований ZIP) — SharpCompress
+            if (IsZip(path) && !ZipHasEncryption(path))
             {
                 _zip = ZipFile.Open(path, ZipArchiveMode.Read, NameEncoding());
                 foreach (var e in _zip.Entries)
-                    Items.Add(new Item(Norm(e.FullName), IsDirEntry(e), e.Length, e.LastWriteTime.DateTime, e.Open));
+                    Items.Add(new Item(Norm(e.FullName), IsDirEntry(e), e.Length, e.LastWriteTime.DateTime, false, e.Open));
+                return;
             }
-            else
-            {
-                var options = new SharpCompress.Readers.ReaderOptions();
-                var enc = NameEncoding();
-                if (enc != null) options.ArchiveEncoding = new SharpCompress.Common.ArchiveEncoding { Default = enc };
 
+            var options = new SharpCompress.Readers.ReaderOptions();
+            var enc = NameEncoding();
+            if (enc != null) options.ArchiveEncoding = new SharpCompress.Common.ArchiveEncoding { Default = enc };
+            if (password != null) options.Password = password;
+
+            try
+            {
                 _other = SharpCompress.Archives.ArchiveFactory.Open(path, options);
                 foreach (var e in _other.Entries)
+                {
+                    bool encrypted = e.IsEncrypted;
                     Items.Add(new Item(Norm(e.Key ?? ""), e.IsDirectory, e.Size,
-                                       e.LastModifiedTime ?? new DateTime(1980, 1, 1), e.OpenEntryStream));
+                                       e.LastModifiedTime ?? new DateTime(1980, 1, 1), encrypted,
+                                       () => OpenEntry(path, e, encrypted, password)));
+                }
+            }
+            catch (Exception ex) when (IsPasswordFailure(ex, password != null))
+            {
+                // зашифровані імена (заголовки) 7z/RAR або неправильний пароль до них
+                _other?.Dispose();
+                throw new ArchivePasswordException(path, password != null, ex);
+            }
+        }
+
+        static Stream OpenEntry(string path, SharpCompress.Archives.IArchiveEntry e, bool encrypted, string? password)
+        {
+            if (encrypted && password == null) throw new ArchivePasswordException(path, false);
+            try
+            {
+                var stream = e.OpenEntryStream();
+                // помилка читання зашифрованого запису найімовірніше означає неправильний пароль
+                return encrypted ? new PasswordGuardStream(stream, path) : stream;
+            }
+            catch (Exception ex) when (encrypted && ex is not OperationCanceledException and not ArchivePasswordException)
+            {
+                throw new ArchivePasswordException(path, true, ex);
             }
         }
 
@@ -126,6 +168,48 @@ public static class ArchiveFs
             _zip?.Dispose();
             _other?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Чи схожа помилка відкриття на «потрібен пароль / пароль неправильний». Типи винятків SharpCompress
+    /// порівнюємо за назвою, щоб не залежати від їхнього точного складу у версії пакета.
+    /// </summary>
+    static bool IsPasswordFailure(Exception ex, bool hadPassword)
+    {
+        string type = ex.GetType().Name;
+        if (type.Contains("Cryptographic", OIC)) return true;
+        if (ex.Message.Contains("password", OIC)) return true;
+        return hadPassword && (type.Contains("InvalidFormat", OIC) || ex is InvalidDataException);
+    }
+
+    static readonly Dictionary<string, (long Length, long Ticks, bool Encrypted)> ZipEncryptionCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Чи є в ZIP зашифровані записи (результат кешується до зміни файлу).</summary>
+    static bool ZipHasEncryption(string path)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            lock (ZipEncryptionCache)
+            {
+                if (ZipEncryptionCache.TryGetValue(path, out var c) &&
+                    c.Length == fi.Length && c.Ticks == fi.LastWriteTimeUtc.Ticks)
+                    return c.Encrypted;
+            }
+
+            bool encrypted;
+            try
+            {
+                using var archive = SharpCompress.Archives.ArchiveFactory.Open(path);
+                encrypted = archive.Entries.Any(e => e.IsEncrypted);
+            }
+            catch { encrypted = false; }
+
+            lock (ZipEncryptionCache) ZipEncryptionCache[path] = (fi.Length, fi.LastWriteTimeUtc.Ticks, encrypted);
+            return encrypted;
+        }
+        catch { return false; }
     }
 
     /// <summary>Елементи каталогу inner усередині архіву (без запису «..», без сортування).</summary>
@@ -274,6 +358,17 @@ public static class ArchiveFs
         using var reader = new ArchiveReader(archive);
         var all = reader.Items;
 
+        // зашифровані записи без пароля: просимо пароль одразу, поки нічого не розпаковано
+        if (ArchivePasswords.Get(archive) == null)
+        {
+            foreach (var (entry, isDir, _) in jobs)
+            {
+                if (all.Any(x => x.Encrypted && !x.IsDir &&
+                                 (Eq(x.Name, entry) || (isDir && x.Name.StartsWith(entry + "/", OIC)))))
+                    throw new ArchivePasswordException(archive, false);
+            }
+        }
+
         for (int i = 0; i < jobs.Count; i++)
         {
             ctx.Ct.ThrowIfCancellationRequested();
@@ -305,12 +400,12 @@ public static class ArchiveFs
                             if (x.IsDir) Directory.CreateDirectory(target);
                             else if (!ExtractFile(x, target, overwrite, ctx)) skipped = true;
                         }
-                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex0) when (ex0 is OperationCanceledException or ArchivePasswordException) { throw; }
                         catch (Exception ex) { errs.Add($"{x.Name}: {ex.Message}"); }
                     }
                 }
             }
-            catch (OperationCanceledException) { throw; }
+            catch (Exception ex0) when (ex0 is OperationCanceledException or ArchivePasswordException) { throw; }
             catch (Exception ex) { errs.Add($"{entry}: {ex.Message}"); }
 
             done[i] = errs.Count == errorsBefore && !skipped;
@@ -554,5 +649,79 @@ public static class ArchiveFs
                 throw new IOException(Loc.GetStringForKey("cmd.rename.exists", LastSegment(entry)));
             zip.CreateEntry(entry, CompressionLevel.Optimal);
         });
+    }
+}
+
+/// <summary>Архів (або його записи) зашифровано: потрібен пароль (Wrong — раніше введений не підійшов).</summary>
+public sealed class ArchivePasswordException : Exception
+{
+    public string Archive { get; }
+    public bool Wrong { get; }
+
+    public ArchivePasswordException(string archive, bool wrong, Exception? inner = null)
+        : base(Loc.GetStringForKey(wrong ? "archive.passwordWrong" : "archive.passwordPrompt", Path.GetFileName(archive)), inner)
+    {
+        Archive = archive;
+        Wrong = wrong;
+    }
+}
+
+/// <summary>Паролі архівів, введені в цьому сеансі. Лише в пам'яті: на диск не записуються й зникають при виході.</summary>
+public static class ArchivePasswords
+{
+    static readonly Dictionary<string, string> Map = new(StringComparer.OrdinalIgnoreCase);
+
+    public static string? Get(string archive)
+    {
+        lock (Map) return Map.TryGetValue(archive, out var p) ? p : null;
+    }
+
+    public static void Set(string archive, string password)
+    {
+        lock (Map) Map[archive] = password;
+    }
+}
+
+/// <summary>Обгортка потоку зашифрованого запису: будь-яка помилка читання стає запитом пароля.</summary>
+internal sealed class PasswordGuardStream : Stream
+{
+    readonly Stream _inner;
+    readonly string _archive;
+
+    public PasswordGuardStream(Stream inner, string archive)
+    {
+        _inner = inner;
+        _archive = archive;
+    }
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => throw new NotSupportedException();
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override void Flush() { }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        try { return _inner.Read(buffer, offset, count); }
+        catch (Exception ex) when (ex is not OperationCanceledException and not ArchivePasswordException)
+        {
+            throw new ArchivePasswordException(_archive, true, ex);
+        }
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _inner.Dispose();
+        base.Dispose(disposing);
     }
 }

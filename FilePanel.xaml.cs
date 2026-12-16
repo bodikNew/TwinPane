@@ -101,6 +101,21 @@ public partial class FilePanel : UserControl
 
     // ───────────── навігація ─────────────
 
+    /// <summary>Виконує читання архіву; якщо потрібен пароль — питає його й повторює. Скасування діалогу — OperationCanceledException.</summary>
+    T WithPassword<T>(string archive, Func<T> action)
+    {
+        for (;;)
+        {
+            try { return action(); }
+            catch (ArchivePasswordException ex)
+            {
+                var pw = Dialogs.AskArchivePassword(Window.GetWindow(this), archive, ex.Wrong);
+                if (pw == null) throw new OperationCanceledException();
+                ArchivePasswords.Set(archive, pw);
+            }
+        }
+    }
+
     /// <summary>keepMarks — перенести позначення на нову колекцію, якщо шлях той самий (оновлення, сортування).</summary>
     public bool Navigate(string path, string? select = null, bool keepMarks = false)
     {
@@ -125,8 +140,12 @@ public partial class FilePanel : UserControl
             else if (ArchiveFs.TrySplit(path, out var arch, out var inner))
             {
                 // ZIP як віртуальний каталог
-                if (!ArchiveFs.DirExists(arch, inner))
-                    throw new DirectoryNotFoundException(Loc.GetStringForKey("panel.dirNotFound", path));
+                var archiveItems = WithPassword(arch, () =>
+                {
+                    if (!ArchiveFs.DirExists(arch, inner))
+                        throw new DirectoryNotFoundException(Loc.GetStringForKey("panel.dirNotFound", path));
+                    return ArchiveFs.List(arch, inner);
+                });
                 newPath = ArchiveFs.Combine(arch, inner);
                 newArchive = arch;
                 newInner = inner;
@@ -135,7 +154,7 @@ public partial class FilePanel : UserControl
                     ? Path.GetDirectoryName(arch) ?? ""
                     : ArchiveFs.Combine(arch, inner.Contains('/') ? inner[..inner.LastIndexOf('/')] : "");
                 list.Add(new FileItem { Name = "..", FullPath = parentPath, IsDir = true, IsUp = true });
-                list.AddRange(Sort(ArchiveFs.List(arch, inner)));
+                list.AddRange(Sort(archiveItems));
             }
             else
             {
@@ -170,6 +189,12 @@ public partial class FilePanel : UserControl
                 list.Add(new FileItem { Name = "..", FullPath = di.Parent?.FullName ?? "", IsDir = true, IsUp = true });
                 list.AddRange(Sort(tmp));
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // пароль не введено: лишаємось на місці без повідомлення
+            if (hadFocus) FocusCurrent();
+            return false;
         }
         catch (Exception ex)
         {

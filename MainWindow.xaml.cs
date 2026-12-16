@@ -582,19 +582,37 @@ public partial class MainWindow : Window
 
     // ───────────── ZIP як віртуальний каталог ─────────────
 
+    /// <summary>
+    /// Виконує операцію; якщо архів зашифровано (або пароль не підійшов), питає пароль і повторює.
+    /// Повертає true, якщо користувач відмовився вводити пароль (як «скасовано»).
+    /// </summary>
+    async Task<bool> RunWithPasswordAsync(Func<Task<bool>> run)
+    {
+        for (;;)
+        {
+            try { return await run(); }
+            catch (ArchivePasswordException ex)
+            {
+                var pw = Dialogs.AskArchivePassword(this, ex.Archive, ex.Wrong);
+                if (pw == null) return true;
+                ArchivePasswords.Set(ex.Archive, pw);
+            }
+        }
+    }
+
     /// <summary>Розпаковує файл з архіву в тимчасову папку (з прогресом). null — скасовано.</summary>
     async Task<string?> ExtractToTempAsync(FilePanel panel, FileItem c)
     {
         string arch = panel.ArchivePath!;
         string entry = c.EntryName!;
         string? result = null;
-        bool cancelled = await RunOperationAsync(Loc.GetStringForKey("op.extract"), isBytes: true, work: ctx =>
+        bool cancelled = await RunWithPasswordAsync(() => RunOperationAsync(Loc.GetStringForKey("op.extract"), isBytes: true, work: ctx =>
         {
             ctx.ItemCount = 1;
             ctx.ItemIndex = 1;
             ctx.TotalBytes = c.Size;
             result = ArchiveFs.ExtractToTemp(arch, entry, ctx);
-        });
+        }));
         return cancelled ? null : result;
     }
 
@@ -630,8 +648,8 @@ public partial class MainWindow : Window
     /// <summary>7z і RAR відкриваються лише для читання: змінювати можна тільки ZIP.</summary>
     static void EnsureWritable(FilePanel panel)
     {
-        if (!ArchiveFs.CanWrite(panel.ArchivePath!))
-            throw new IOException(Loc.GetStringForKey("archive.readOnly"));
+        var reason = ArchiveFs.ReadOnlyReason(panel.ArchivePath!);
+        if (reason != null) throw new IOException(reason);
     }
 
     async Task ArchiveCreateAsync(FilePanel panel, string name, bool isDir)
@@ -699,10 +717,13 @@ public partial class MainWindow : Window
         bool srcIsArchive = sArch != null;
         bool sameArchive = srcIsArchive && toArchive && string.Equals(sArch, tArch, StringComparison.OrdinalIgnoreCase);
 
-        // 7z і RAR — лише читання: з них можна копіювати (розпаковувати), але не переміщувати і не додавати в них
-        if ((toArchive && !ArchiveFs.CanWrite(tArch)) || (move && srcIsArchive && !ArchiveFs.CanWrite(sArch!)))
+        // 7z, RAR і зашифровані ZIP — лише читання: з них можна копіювати (розпаковувати),
+        // але не переміщувати, і не додавати в них
+        string? readOnly = toArchive ? ArchiveFs.ReadOnlyReason(tArch) : null;
+        if (readOnly == null && move && srcIsArchive) readOnly = ArchiveFs.ReadOnlyReason(sArch!);
+        if (readOnly != null)
         {
-            Error(Loc.GetStringForKey("archive.readOnly"));
+            Error(readOnly);
             src.FocusCurrent();
             return;
         }
@@ -821,7 +842,11 @@ public partial class MainWindow : Window
         }
 
         string caption = Loc.GetStringForKey(move ? "op.move" : "op.copy");
-        bool cancelled = await RunOperationAsync(caption, isBytes: true, errors: errors, estimate: Estimate, work: Work);
+        bool cancelled = await RunWithPasswordAsync(() =>
+        {
+            errors.Clear();   // при повторі після введення пароля починаємо з чистого списку помилок
+            return RunOperationAsync(caption, isBytes: true, errors: errors, estimate: Estimate, work: Work);
+        });
 
         if (cancelled) errors.Insert(0, Loc.GetStringForKey("op.cancelledCopy"));
         ShowErrors(errors);

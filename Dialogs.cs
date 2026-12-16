@@ -47,6 +47,42 @@ public static class Dialogs
         return win.ShowDialog() == true ? tb.Text.Trim() : null;
     }
 
+    /// <summary>Запит пароля до архіву. null — користувач скасував.</summary>
+    public static string? AskArchivePassword(Window? owner, string archive, bool wrong)
+    {
+        string text = Loc.GetStringForKey("archive.passwordPrompt", Path.GetFileName(archive));
+        if (wrong) text = Loc.GetStringForKey("archive.passwordWrong", Path.GetFileName(archive)) + "\n\n" + text;
+
+        var pb = new PasswordBox { Margin = new Thickness(0, 6, 0, 12), FontSize = 14 };
+        var ok = new Button { Content = Loc.GetStringForKey("common.ok"), Width = 80, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
+        var cancel = new Button { Content = Loc.GetStringForKey("common.cancel"), Width = 90, IsCancel = true };
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Children = { ok, cancel }
+        };
+        var root = new StackPanel
+        {
+            Margin = new Thickness(14),
+            Children = { new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, pb, buttons }
+        };
+        var win = new Window
+        {
+            Title = Loc.GetStringForKey("archive.passwordTitle"),
+            Content = root,
+            Owner = owner,
+            WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+            SizeToContent = SizeToContent.Height,
+            Width = 480,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false
+        };
+        ok.Click += (_, _) => win.DialogResult = true;
+        win.Loaded += (_, _) => pb.Focus();
+        return win.ShowDialog() == true ? pb.Password : null;
+    }
+
     /// <summary>Діалог опцій: мова, схема, шрифт, розмір. Зміни видно одразу; «Скасувати» повертає все назад.</summary>
     public static void Options(Window owner)
     {
