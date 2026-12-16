@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace TwinPane;
 
@@ -116,8 +117,14 @@ public partial class MainWindow : Window
         base.OnClosing(e);
     }
 
+    // Поки йде операція й одразу після неї фокус тимчасово «стрибає» між панелями (вікно вимикається,
+    // діалоги закриваються, список перебудовується). Якщо реагувати на кожен такий стрибок, активна панель
+    // (рамка й селектор) миготить, тому на цей час зміну активної панелі блокуємо.
+    bool _lockActive;
+
     void SetActive(FilePanel p)
     {
+        if (_lockActive) return;
         _active = p;
         LeftPanel.SetActive(p == LeftPanel);
         RightPanel.SetActive(p == RightPanel);
@@ -553,6 +560,8 @@ public partial class MainWindow : Window
 
         bool cancelled = false;
         var oldTitle = Title;
+        var keepActive = _active;
+        _lockActive = true;
         Title = "TwinPane — " + title.ToLowerInvariant() + "…";
         IsEnabled = false;
 
@@ -576,6 +585,15 @@ public partial class MainWindow : Window
             IsEnabled = true;
             Title = oldTitle;
             dlg.Finish();
+
+            // замок знімаємо, коли вже відпрацюють відкладені зміни фокуса (вони йдуть із пріоритетом Input),
+            // і повертаємо фокус у ту саму панель, з якої почали
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                _lockActive = false;
+                SetActive(keepActive);
+                keepActive.FocusCurrent();
+            }));
         }
         return cancelled;
     }
@@ -894,8 +912,17 @@ public partial class MainWindow : Window
 
         if (cancelled) errors.Insert(0, Loc.GetStringForKey("op.cancelledDelete"));
         ShowErrors(errors);
-        panel.Reload(keepMarks: false);
+
+        // Без повного перечитування: з наявного списку прибираємо лише те, чого вже немає на диску.
+        // Дворазова перебудова обох списків (ItemsSource) і давала видиме мигтіння.
+        panel.RemoveMissing(items);
         panel.SelectIndex(idx);
-        if (!ReferenceEquals(panel, Other)) Other.Reload();
+
+        // сусідню панель оновлюємо лише якщо вона показує той самий каталог або її каталог зник
+        var other = Other;
+        if (!ReferenceEquals(panel, other) && other.CurrentPath != "" &&
+            (string.Equals(other.CurrentPath, panel.CurrentPath, StringComparison.OrdinalIgnoreCase) ||
+             !ArchiveFs.PathExists(other.CurrentPath)))
+            other.Reload();
     }
 }

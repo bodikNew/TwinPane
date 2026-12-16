@@ -298,6 +298,19 @@ public partial class FilePanel : UserControl
 
     // ───────────── вибір, фокус, позначення ─────────────
 
+    /// <summary>
+    /// Прибирає зі списку елементи, яких уже немає на диску (після видалення), без перечитування каталогу.
+    /// </summary>
+    public void RemoveMissing(IEnumerable<FileItem> candidates)
+    {
+        foreach (var it in candidates.ToList())
+        {
+            bool exists = it.IsDir ? Directory.Exists(it.FullPath) : File.Exists(it.FullPath);
+            if (!exists) Items.Remove(it);
+        }
+        UpdateInfo();
+    }
+
     public void SelectItem(FileItem it)
     {
         Lv.SelectedItem = it;
