@@ -17,6 +17,9 @@ public class AppSettings
     /// <summary>Показувати приховані та системні файли (за замовчуванням ні).</summary>
     public bool ShowHidden { get; set; } = false;
 
+    /// <summary>Показувати значки файлів у колонці «Ім'я».</summary>
+    public bool ShowIcons { get; set; } = true;
+
     /// <summary>Кодова сторінка імен у ZIP без прапорця UTF-8 (старі архіви): 0 — авто, 866, 1251.</summary>
     public int ArchiveCodePage { get; set; } = 0;
 

@@ -47,6 +47,9 @@ public sealed class OpContext
     }
 }
 
+/// <summary>Підсумок підрахунку каталогу: розмір, кількість файлів і підкаталогів, пропущені (недоступні) елементи.</summary>
+public readonly record struct DirStats(long Bytes, int Files, int Dirs, int Skipped);
+
 public static class FileOps
 {
     const int BufSize = 1 << 20;   // 1 МБ
@@ -89,6 +92,52 @@ public static class FileOps
             total += SizeOf(from, ct);
         }
         return total;
+    }
+
+    /// <summary>
+    /// Рахує розмір каталогу разом із підкаталогами. Посилання й junction не обходяться (інакше можливі
+    /// зациклення й подвійний підрахунок); недоступні елементи пропускаються й рахуються окремо.
+    /// onProgress викликається після кожного оброблюваного каталогу з проміжними підсумками.
+    /// </summary>
+    public static DirStats MeasureDirectory(string path, CancellationToken ct, Action<DirStats>? onProgress = null)
+    {
+        long bytes = 0;
+        int files = 0, dirs = 0, skipped = 0;
+        var pending = new Stack<string>();
+        pending.Push(path);
+
+        while (pending.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var dir = pending.Pop();
+            try
+            {
+                foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        if (entry is DirectoryInfo d)
+                        {
+                            dirs++;
+                            if (!IsReparse(d.FullName)) pending.Push(d.FullName);
+                        }
+                        else
+                        {
+                            files++;
+                            bytes += ((FileInfo)entry).Length;
+                        }
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { skipped++; }
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch { skipped++; }
+
+            onProgress?.Invoke(new DirStats(bytes, files, dirs, skipped));
+        }
+        return new DirStats(bytes, files, dirs, skipped);
     }
 
     public static long SizeOf(string path, CancellationToken ct)

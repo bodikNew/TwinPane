@@ -20,6 +20,7 @@ public class SettingsTests
         Assert.Equal(16, s.FontSize);
         Assert.True(s.MonoOnly);
         Assert.False(s.ShowHidden);          // приховані й системні файли за замовчуванням не показуються
+        Assert.True(s.ShowIcons);            // значки файлів увімкнено
         Assert.Equal(0, s.ArchiveCodePage);
         Assert.Null(s.WindowLeft);
         Assert.Null(s.WindowWidth);
@@ -39,6 +40,7 @@ public class SettingsTests
             FontSize = 20,
             MonoOnly = false,
             ShowHidden = true,
+            ShowIcons = false,
             ArchiveCodePage = 866,
             WindowLeft = 10.5,
             WindowTop = 20,
@@ -57,6 +59,7 @@ public class SettingsTests
         Assert.Equal(20, back.FontSize);
         Assert.False(back.MonoOnly);
         Assert.True(back.ShowHidden);
+        Assert.False(back.ShowIcons);
         Assert.Equal(866, back.ArchiveCodePage);
         Assert.Equal(10.5, back.WindowLeft);
         Assert.Equal(1200, back.WindowWidth);
@@ -84,6 +87,7 @@ public class SettingsTests
         Assert.Equal("en", back.Language);
         Assert.Equal(18, back.FontSize);
         Assert.False(back.ShowHidden);
+        Assert.True(back.ShowIcons);         // у старому файлі значків не було: лишаються увімкненими
         Assert.Equal(0, back.ArchiveCodePage);
         Assert.Null(back.WindowLeft);
         Assert.Null(back.LeftPath);

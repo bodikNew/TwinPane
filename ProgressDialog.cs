@@ -93,7 +93,7 @@ public sealed class ProgressDialog : Window
         _info.Text = string.Join("   ·   ", new[] { amount, items }.Where(s => s.Length > 0));
     }
 
-    static string Fmt(long b)
+    internal static string Fmt(long b)
     {
         string[] u = { Loc.GetStringForKey("unit.b"), Loc.GetStringForKey("unit.kb"), Loc.GetStringForKey("unit.mb"), Loc.GetStringForKey("unit.gb"), Loc.GetStringForKey("unit.tb") };
         double v = b;

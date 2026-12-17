@@ -26,8 +26,9 @@ set "ARCH=%~2"
 if "%ARCH%"=="" set "ARCH=win-x64"
 
 set "SC="
-if /i "%MODE%"=="portable" set "SC=false"
-if /i "%MODE%"=="full" set "SC=true"
+rem Прапорці без значення: запис «--self-contained false» двома словами CLI може прочитати як «самодостатня»
+if /i "%MODE%"=="portable" set "SC=--no-self-contained"
+if /i "%MODE%"=="full" set "SC=--self-contained"
 if "%SC%"=="" (
     echo Невідомий режим "%MODE%". Дозволено: portable, full.
     exit /b 2
@@ -52,7 +53,7 @@ set "OUT=%~dp0publish\%MODE%-%ARCH%"
 set "ZIP=%~dp0publish\TwinPane-%VERSION%-%MODE%-%ARCH%.zip"
 
 rem --- параметри публікації ---
-set "PUBLISH_ARGS=-c Release -r %ARCH% --self-contained %SC% -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishReadyToRun=false -p:DebugType=none -p:DebugSymbols=false"
+set "PUBLISH_ARGS=-c Release -r %ARCH% %SC% -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishReadyToRun=false -p:DebugType=none -p:DebugSymbols=false"
 if /i "%MODE%"=="full" set "PUBLISH_ARGS=%PUBLISH_ARGS% -p:EnableCompressionInSingleFile=true"
 
 echo.
@@ -90,12 +91,21 @@ if not exist "%EXE%" (
 for %%f in ("%EXE%") do set "SIZE=%%~zf"
 set /a SIZE_MB=%SIZE% / 1048576
 echo    TwinPane.exe: %SIZE_MB% МБ
-if /i "%MODE%"=="full" if %SIZE% LSS 30000000 (
-    echo Помилка: очікувався самодостатній exe ^(понад 30 МБ^), а вийшов малий. .NET не вбудовано.
+
+rem За розміром судити ненадійно: самодостатній exe містить у собі System.Private.CoreLib.dll, а portable ні.
+set "EMBEDDED=no"
+powershell -NoProfile -Command "$t=[Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes('%EXE%')); if ($t.Contains('System.Private.CoreLib.dll')) { exit 0 } else { exit 1 }"
+if not errorlevel 1 set "EMBEDDED=yes"
+echo    .NET вбудовано: %EMBEDDED%
+
+if /i "%MODE%"=="full" if "%EMBEDDED%"=="no" (
+    echo.
+    echo Помилка: очікувалась самодостатня збірка, але .NET у exe не вбудовано.
     exit /b 1
 )
-if /i "%MODE%"=="portable" if %SIZE% GTR 30000000 (
-    echo Помилка: portable-збірка завелика ^(понад 30 МБ^). Схоже, .NET вбудовано.
+if /i "%MODE%"=="portable" if "%EMBEDDED%"=="yes" (
+    echo.
+    echo Помилка: у portable-збірку вбудовано .NET.
     exit /b 1
 )
 

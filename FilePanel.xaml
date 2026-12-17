@@ -86,7 +86,33 @@
                 SelectionChanged="Lv_SelectionChanged">
         <ListView.View>
           <GridView AllowsColumnReorder="False" ColumnHeaderContainerStyle="{StaticResource HeaderStyle}">
-            <GridViewColumn x:Name="ColName" Width="300" DisplayMemberBinding="{Binding Name}"/>
+            <GridViewColumn x:Name="ColName" Width="300">
+              <GridViewColumn.CellTemplate>
+                <DataTemplate>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <!-- значок: розмір дорівнює розміру шрифта; без значка (вимкнено в опціях) колонка зникає -->
+                    <Image Grid.Column="0" Source="{Binding Icon}" Margin="0,0,5,0" VerticalAlignment="Center"
+                           Width="{Binding FontSize, RelativeSource={RelativeSource AncestorType=ListViewItem}}"
+                           Height="{Binding FontSize, RelativeSource={RelativeSource AncestorType=ListViewItem}}">
+                      <Image.Style>
+                        <Style TargetType="Image">
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+                              <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Image.Style>
+                    </Image>
+                    <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                  </Grid>
+                </DataTemplate>
+              </GridViewColumn.CellTemplate>
+            </GridViewColumn>
             <GridViewColumn x:Name="ColExt"  Width="60"  DisplayMemberBinding="{Binding Ext}"/>
             <GridViewColumn x:Name="ColSize" Width="120" DisplayMemberBinding="{Binding SizeText}"/>
             <GridViewColumn x:Name="ColDate" Width="130" DisplayMemberBinding="{Binding DateText}"/>

@@ -403,6 +403,67 @@ public class FileOpsTests : IDisposable
         Assert.Equal(3, FileOps.SizeOf(_t.P("d", "a.txt"), CancellationToken.None));
     }
 
+    // ───────────── підрахунок розміру каталогу (F3) ─────────────
+
+    [Fact]
+    public void MeasureDirectory_CountsBytesFilesAndSubdirectories()
+    {
+        _t.Write("d/a.txt", "123");
+        _t.Write("d/sub/b.txt", "45678");
+        _t.Write("d/sub/deep/c.txt", "9");
+        _t.Dir("d/empty");
+
+        var stats = FileOps.MeasureDirectory(_t.P("d"), CancellationToken.None);
+
+        Assert.Equal(9, stats.Bytes);
+        Assert.Equal(3, stats.Files);
+        Assert.Equal(3, stats.Dirs);       // sub, deep, empty (сам каталог не рахується)
+        Assert.Equal(0, stats.Skipped);
+    }
+
+    [Fact]
+    public void MeasureDirectory_EmptyDirectory_IsZero()
+    {
+        var stats = FileOps.MeasureDirectory(_t.Dir("empty"), CancellationToken.None);
+
+        Assert.Equal(new DirStats(0, 0, 0, 0), stats);
+    }
+
+    [Fact]
+    public void MeasureDirectory_ReportsProgress()
+    {
+        _t.Write("d/a.txt", "123");
+        _t.Write("d/sub/b.txt", "4567");
+        var reports = new List<DirStats>();
+
+        var stats = FileOps.MeasureDirectory(_t.P("d"), CancellationToken.None, reports.Add);
+
+        Assert.NotEmpty(reports);
+        Assert.Equal(stats, reports[^1]);   // останній звіт збігається з підсумком
+    }
+
+    [Fact]
+    public void MeasureDirectory_Cancelled_Throws()
+    {
+        _t.Write("d/a.txt", "123");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() => FileOps.MeasureDirectory(_t.P("d"), cts.Token));
+    }
+
+    [Fact]
+    public void MeasureDirectory_DoesNotFollowJunctions()
+    {
+        _t.Write("d/own.txt", "12");
+        _t.Write("other/big.txt", new string('x', 1000));
+        if (!TryMakeJunction(_t.P("d", "link"), _t.P("other"))) return;
+
+        var stats = FileOps.MeasureDirectory(_t.P("d"), CancellationToken.None);
+
+        Assert.Equal(2, stats.Bytes);   // вміст цілі junction не враховано
+    }
+
     [Fact]
     public void EstimateBytes_MoveOnSameVolumeIsFree_CopyIsNot()
     {

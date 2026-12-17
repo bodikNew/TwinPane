@@ -32,8 +32,28 @@ public class FileItem : INotifyPropertyChanged
         }
     }
 
+    long? _dirSize;
+
+    /// <summary>Підрахований розмір каталогу (F3 на каталозі); null — ще не рахували.</summary>
+    public long? DirSize
+    {
+        get => _dirSize;
+        set
+        {
+            if (_dirSize == value) return;
+            _dirSize = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SizeText)));
+        }
+    }
+
     public string SizeText =>
-        (IsUp ? "" : (IsDir && !IsDrive) ? Loc.GetStringForKey("list.dir") : Size.ToString("N0")).PadLeft(14);
+        (IsUp ? "" :
+         (IsDir && !IsDrive) ? (DirSize.HasValue ? DirSize.Value.ToString("N0") : Loc.GetStringForKey("list.dir")) :
+         Size.ToString("N0")).PadLeft(14);
+
+    /// <summary>Значок для колонки «Ім'я»; null, якщо значки вимкнено в опціях.</summary>
+    public System.Windows.Media.ImageSource? Icon =>
+        AppSettings.Current.ShowIcons ? IconCache.GetIcon(this) : null;
 
     public string DateText =>
         (IsUp || IsDrive) ? "" : Modified.ToString("dd.MM.yy HH:mm");

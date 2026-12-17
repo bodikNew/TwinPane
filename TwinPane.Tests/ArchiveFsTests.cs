@@ -224,6 +224,27 @@ public class ArchiveFsTests : IDisposable
         Assert.Equal(10, both);
     }
 
+    [Fact]
+    public void MeasureDirectory_InsideArchive_CountsFilesDirectoriesAndBytes()
+    {
+        var zip = _t.Zip("a.zip", ("docs/a.txt", "aaa"), ("docs/sub/b.txt", "bbbbb"), ("docs/sub/deep/c.txt", "c"),
+                         ("docs/empty/", null), ("other/x.txt", "xxxxxxxxxx"));
+
+        var stats = ArchiveFs.MeasureDirectory(zip, "docs", CancellationToken.None);
+
+        Assert.Equal(9, stats.Bytes);
+        Assert.Equal(3, stats.Files);
+        Assert.Equal(3, stats.Dirs);       // sub, sub/deep, empty (проміжні каталоги без власного запису теж)
+    }
+
+    [Fact]
+    public void MeasureDirectory_InsideArchive_UnknownDirectory_IsEmpty()
+    {
+        var zip = _t.Zip("a.zip", ("a.txt", "x"));
+
+        Assert.Equal(new DirStats(0, 0, 0, 0), ArchiveFs.MeasureDirectory(zip, "nope", CancellationToken.None));
+    }
+
     // ───────────── розпаковування ─────────────
 
     [Fact]

@@ -253,8 +253,10 @@ public partial class MainWindow : Window
             {
                 bool hiddenBefore = AppSettings.Current.ShowHidden;
                 int encBefore = AppSettings.Current.ArchiveCodePage;
+                bool iconsBefore = AppSettings.Current.ShowIcons;
                 Dialogs.Options(this);
-                if (hiddenBefore != AppSettings.Current.ShowHidden || encBefore != AppSettings.Current.ArchiveCodePage)
+                if (hiddenBefore != AppSettings.Current.ShowHidden || encBefore != AppSettings.Current.ArchiveCodePage ||
+                    iconsBefore != AppSettings.Current.ShowIcons)
                     ReloadBoth();
                 break;
             }
@@ -324,6 +326,14 @@ public partial class MainWindow : Window
 
     void ViewCurrent()
     {
+        // F3 на каталозі — підрахунок його розміру
+        if (_active.Current is { IsReal: true, IsDir: true } dir)
+        {
+            var panel = _active;
+            RunSafe(() => ShowDirSizeAsync(panel, dir));
+            return;
+        }
+
         if (_active.Current is not { IsReal: true, IsDir: false } c) return;
 
         if (_active.IsArchive)
@@ -672,6 +682,50 @@ public partial class MainWindow : Window
         _prompting++;
         try { return Dialogs.AskArchivePassword(owner, archive, wrong); }
         finally { _prompting--; }
+    }
+
+    /// <summary>
+    /// Рахує розмір каталогу (з підкаталогами) у фоні, з прогресом і скасуванням; результат показується
+    /// у повідомленні й залишається в колонці «Розмір» до оновлення панелі.
+    /// </summary>
+    async Task ShowDirSizeAsync(FilePanel panel, FileItem dir)
+    {
+        DirStats stats = default;
+        string? archive = panel.ArchivePath;
+        bool cancelled = await RunOperationAsync(Loc.GetStringForKey("op.dirsize"), isBytes: true, work: ctx =>
+        {
+            ctx.ItemCount = 1;
+            ctx.ItemIndex = 1;
+            ctx.CurrentName = dir.Name;
+            ctx.Report(force: true);
+
+            if (archive != null)
+            {
+                stats = ArchiveFs.MeasureDirectory(archive, dir.EntryName!, ctx.Ct);
+                return;
+            }
+
+            // проміжний результат показуємо в рядку під смугою: загальний обсяг наперед невідомий
+            stats = FileOps.MeasureDirectory(dir.FullPath, ctx.Ct, s =>
+            {
+                ctx.CurrentName = $"{dir.Name}   {ProgressDialog.Fmt(s.Bytes)}  ·  {s.Files:N0}";
+                ctx.Report();
+            });
+        });
+
+        if (cancelled)
+        {
+            panel.FocusCurrent();
+            return;
+        }
+
+        panel.SetDirSize(dir, stats.Bytes);
+
+        string text = Loc.GetStringForKey("dirsize.result", dir.Name, stats.Files, stats.Dirs,
+                                          ProgressDialog.Fmt(stats.Bytes), stats.Bytes);
+        if (stats.Skipped > 0) text += "\n\n" + Loc.GetStringForKey("dirsize.skipped", stats.Skipped);
+        MessageBox.Show(this, text, Loc.GetStringForKey("op.dirsize"), MessageBoxButton.OK, MessageBoxImage.Information);
+        panel.FocusCurrent();
     }
 
     /// <summary>Розпаковує файл з архіву в тимчасову папку (з прогресом). null — скасовано.</summary>

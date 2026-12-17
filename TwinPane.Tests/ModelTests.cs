@@ -33,6 +33,23 @@ public class FileItemTests
     }
 
     [Fact]
+    public void SizeText_ForDirectory_ShowsCalculatedSizeOnceKnown()
+    {
+        var dir = new FileItem { Name = "d", IsDir = true };
+        var changes = new List<string?>();
+        dir.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+
+        dir.DirSize = 1234567;
+
+        Assert.Equal(1234567L.ToString("N0"), dir.SizeText.Trim());
+        Assert.Equal(14, dir.SizeText.Length);
+        Assert.Contains(nameof(FileItem.SizeText), changes);
+
+        dir.DirSize = 1234567;   // те саме значення — подій немає
+        Assert.Single(changes);
+    }
+
+    [Fact]
     public void SizeText_ForUpItem_IsEmpty()
     {
         Assert.Equal("", new FileItem { Name = "..", IsUp = true, IsDir = true }.SizeText.Trim());
@@ -238,5 +255,66 @@ public class ProgressFileStreamTests : IDisposable
 
         File.Delete(path);   // файл не заблоковано
         Assert.False(File.Exists(path));
+    }
+}
+
+public class IconCacheTests
+{
+    [Fact]
+    public void ForExtension_IsCachedPerExtension_CaseInsensitively()
+    {
+        var a = IconCache.ForExtension(".txt");
+        var b = IconCache.ForExtension(".TXT");
+        var c = IconCache.ForExtension("txt");
+
+        if (a == null) return;   // у цьому середовищі оболонка значків не віддала
+        Assert.Same(a, b);
+        Assert.Same(a, c);
+    }
+
+    [Fact]
+    public void ForFolder_IsCached()
+    {
+        var a = IconCache.ForFolder();
+        var b = IconCache.ForFolder();
+
+        if (a == null) return;
+        Assert.Same(a, b);
+    }
+
+    [Fact]
+    public void ForDrive_FallsBackToFolderIcon_ForInvalidRoot()
+    {
+        var folder = IconCache.ForFolder();
+        var invalid = IconCache.ForDrive("not-a-drive");
+
+        if (folder == null) return;
+        Assert.Same(folder, invalid);
+    }
+
+    [Fact]
+    public void FileItemIcon_IsNull_WhenIconsAreDisabled()
+    {
+        var settings = AppSettings.Current;
+        bool before = settings.ShowIcons;
+        try
+        {
+            settings.ShowIcons = false;
+            Assert.Null(new FileItem { Name = "a.txt", Ext = "txt" }.Icon);
+        }
+        finally { settings.ShowIcons = before; }
+    }
+
+    [Fact]
+    public void GetIcon_UsesFolderIconForDirectories_AndExtensionIconForArchiveEntries()
+    {
+        var folder = IconCache.ForFolder();
+        if (folder == null) return;
+
+        Assert.Same(folder, IconCache.GetIcon(new FileItem { Name = "d", IsDir = true }));
+        Assert.Same(folder, IconCache.GetIcon(new FileItem { Name = "..", IsUp = true, IsDir = true }));
+        // .exe всередині архіву не читається з диска, а береться за розширенням
+        var inArchive = IconCache.GetIcon(new FileItem { Name = "a.exe", FullPath = @"C:\x\a.zip\a.exe", EntryName = "a.exe" });
+        Assert.Same(IconCache.ForExtension(".exe"), inArchive);
     }
 }

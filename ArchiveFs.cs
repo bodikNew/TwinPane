@@ -347,6 +347,36 @@ public static class ArchiveFs
         return reader.Items.Any(e => Eq(e.Name, entry) || e.Name.StartsWith(entry + "/", OIC));
     }
 
+    /// <summary>Розмір каталогу всередині архіву (розпакований) і кількість файлів та підкаталогів у ньому.</summary>
+    public static DirStats MeasureDirectory(string archive, string entry, CancellationToken ct)
+    {
+        string pre = entry + "/";
+        long bytes = 0;
+        int files = 0;
+        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        using var reader = new ArchiveReader(archive);
+        foreach (var e in reader.Items)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!e.Name.StartsWith(pre, OIC)) continue;
+            string rest = e.Name[pre.Length..];
+            if (rest.Length == 0) continue;
+
+            // усі проміжні каталоги шляху (у ZIP вони можуть не мати власних записів)
+            int slash = -1;
+            while ((slash = rest.IndexOf('/', slash + 1)) >= 0) dirs.Add(rest[..slash]);
+
+            if (e.IsDir) dirs.Add(rest);
+            else
+            {
+                files++;
+                bytes += e.Size;
+            }
+        }
+        return new DirStats(bytes, files, dirs.Count, 0);
+    }
+
     /// <summary>Сумарний розмір (розпакований) вибраних елементів — для смуги прогресу.</summary>
     public static long SizeOf(string archive, IList<(string Entry, bool IsDir)> items, CancellationToken ct)
     {

@@ -29,6 +29,16 @@ public partial class FilePanel : UserControl
 
     public bool IsArchive => ArchivePath != null;
 
+    // підраховані розміри каталогів (F3): зберігаються, поки панель оновлюється в тому самому каталозі
+    readonly Dictionary<string, long> _dirSizes = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Запам'ятовує підрахований розмір каталогу й показує його в колонці «Розмір».</summary>
+    public void SetDirSize(FileItem dir, long size)
+    {
+        _dirSizes[dir.FullPath] = size;
+        dir.DirSize = size;
+    }
+
     public static readonly DependencyProperty IsActivePanelProperty =
         DependencyProperty.Register(nameof(IsActivePanel), typeof(bool), typeof(FilePanel), new PropertyMetadata(false));
 
@@ -193,6 +203,21 @@ public partial class FilePanel : UserControl
             if (marked.Count > 0)
                 foreach (var it in list)
                     if (it.IsReal && marked.Contains(it.Name)) it.IsMarked = true;
+
+            // повернути підраховані розміри каталогів; за сортування за розміром порядок треба оновити
+            bool anySizes = false;
+            foreach (var it in list)
+                if (it.IsDir && it.IsReal && _dirSizes.TryGetValue(it.FullPath, out var size)) { it.DirSize = size; anySizes = true; }
+            if (anySizes && _sort == SortKey.Size)
+            {
+                var up = list.Where(i => i.IsUp).ToList();
+                up.AddRange(Sort(list.Where(i => !i.IsUp).ToList()));
+                list = up;
+            }
+        }
+        else
+        {
+            _dirSizes.Clear();   // інший каталог або оновлення після змін: старі розміри недостовірні
         }
 
         CurrentPath = newPath;
@@ -264,7 +289,7 @@ public partial class FilePanel : UserControl
         {
             SortKey.Ext => Then(o, i => i.Ext, StringComparer.CurrentCultureIgnoreCase),
             SortKey.Modified => Then(o, i => i.Modified, null),
-            SortKey.Size => Then(o, i => i.Size, null),
+            SortKey.Size => Then(o, i => i.IsDir ? i.DirSize ?? 0 : i.Size, null),
             _ => Then(o, i => i.Name, StringComparer.CurrentCultureIgnoreCase)
         };
         return o.ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase);
