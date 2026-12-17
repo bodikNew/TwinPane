@@ -74,6 +74,7 @@
   "dirsize.result": "Каталог «{0}»\n\nФайлів: {1:N0}\nПідкаталогів: {2:N0}\nРозмір: {3}  ({4:N0} байт)",
   "dirsize.skipped": "Не вдалося прочитати елементів: {0} (немає доступу).",
   "options.showIcons": "Показувати значки файлів",
+  "fkey.viewerClose": "Закрити",
   "options.size": "Розмір шрифта:",
   "theme.classic": "Classic (синя)",
   "theme.light": "Світла",

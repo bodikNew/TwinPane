@@ -74,6 +74,7 @@
   "dirsize.result": "Directory «{0}»\n\nFiles: {1:N0}\nSubdirectories: {2:N0}\nSize: {3}  ({4:N0} bytes)",
   "dirsize.skipped": "Items that could not be read: {0} (access denied).",
   "options.showIcons": "Show file icons",
+  "fkey.viewerClose": "Close",
   "options.size": "Font size:",
   "theme.classic": "Classic (blue)",
   "theme.light": "Light",

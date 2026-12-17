@@ -20,6 +20,9 @@
       <twinPane:FilePanel x:Name="RightPanel" Grid.Column="1"/>
     </Grid>
 
+    <!-- Переглядач (F3): шар поверх панелей на всю їхню площу; рядок F-клавіш лишається видимим -->
+    <twinPane:ViewerLayer x:Name="Viewer" Grid.Row="0"/>
+
     <UniformGrid x:Name="FKeyBar" Grid.Row="1" Columns="10" Background="{DynamicResource FKeyBarBg}"/>
   </Grid>
 </Window>

@@ -22,11 +22,11 @@ public static class ImageViewer
 
     public static bool IsImage(string ext) => Exts.Contains(ext.TrimStart('.'));
 
-    sealed record Decoded(BitmapSource Bitmap, int Width, int Height, long FileSize);
+    internal sealed record Decoded(BitmapSource Bitmap, int Width, int Height, long FileSize);
 
     // ───────────── декодування (виконується у фоновому потоці) ─────────────
 
-    static Decoded Decode(string path)
+    internal static Decoded Decode(string path)
     {
         byte[] bytes;
         using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -112,38 +112,50 @@ public static class ImageViewer
             SkewY = skewY, ScaleY = scaleY, TransY = transY,
             Persp0 = 0, Persp1 = 0, Persp2 = 1
         };
+}
 
-    // ───────────── вікно ─────────────
+/// <summary>
+/// Переглядач зображень як вміст шару: масштаб, зсув, перемикання сусідніх файлів.
+/// ←/→ (PageUp/PageDown) — попереднє/наступне, колесо та +/− — масштаб, 0 — вмістити, 1 — 100 %.
+/// </summary>
+public sealed class ImageViewContent : IViewerContent, IDisposable
+{
+    readonly List<string> _files;
+    readonly string? _displayTitle;
+    int _index;
 
-    /// <summary>
-    /// Показує зображення; ←/→ перемикають сусідні зображення зі списку siblings.
-    /// Повертає шлях останнього переглянутого файлу, щоб панель могла стати на нього.
-    /// </summary>
-    public static string Show(Window owner, string path, IReadOnlyList<string> siblings)
+    readonly Image _img;
+    readonly ScaleTransform _scale = new(1, 1);
+    readonly TranslateTransform _move = new();
+    readonly TextBlock _msg;
+    readonly TextBlock _status;
+    readonly Grid _stage;
+    readonly Grid _root;
+
+    ImageViewer.Decoded? _cur;
+    double _s = 1;
+    bool _fit = true;
+    int _version;
+    bool _dragging;
+    Point _last;
+
+    /// <param name="siblings">Зображення для перемикання стрілками (порядок як у панелі).</param>
+    /// <param name="displayTitle">Назва в заголовку замість шляху файлу (для файлів, розпакованих з архіву).</param>
+    public ImageViewContent(string path, IReadOnlyList<string> siblings, string? displayTitle = null)
     {
-        var files = siblings.ToList();
-        int index = files.FindIndex(f => string.Equals(f, path, StringComparison.OrdinalIgnoreCase));
-        if (index < 0) { files.Insert(0, path); index = 0; }
-
-        var win = new Window
-        {
-            Title = path,
-            Owner = owner,
-            Width = 1100,
-            Height = 760,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            FontFamily = new FontFamily(AppSettings.Current.FontFamily),
-            FontSize = AppSettings.Current.FontSize
-        };
+        _files = siblings.ToList();
+        _index = _files.FindIndex(f => string.Equals(f, path, StringComparison.OrdinalIgnoreCase));
+        if (_index < 0) { _files.Insert(0, path); _index = 0; }
+        _displayTitle = displayTitle;
 
         // Зображення лежить по центру сцени; масштаб і зсув — через RenderTransform відносно його центру.
         // Воно стоїть у Canvas нульового розміру в центрі сцени: Canvas не обмежує розмір дочірніх елементів,
-        // тому WPF не обрізає зображення, більше за сцену, прямокутником сцени (така обрізка потім масштабувалась
-        // разом із RenderTransform, і було видно лише частину картинки).
-        var img = new Image
+        // тому WPF не обрізає зображення, більше за сцену, прямокутником сцени.
+        _img = new Image
         {
             Stretch = Stretch.Fill,
-            RenderTransformOrigin = new Point(0.5, 0.5)
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new TransformGroup { Children = { _scale, _move } }
         };
         var host = new Canvas
         {
@@ -152,178 +164,175 @@ public static class ImageViewer
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        host.Children.Add(img);
-        var scale = new ScaleTransform(1, 1);
-        var move = new TranslateTransform();
-        img.RenderTransform = new TransformGroup { Children = { scale, move } };
+        host.Children.Add(_img);
 
-        var msg = new TextBlock
+        _msg = new TextBlock
         {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(20)
         };
-        msg.SetResourceReference(TextBlock.ForegroundProperty, "ViewFg");
+        _msg.SetResourceReference(TextBlock.ForegroundProperty, "ViewFg");
 
-        var stage = new Grid { ClipToBounds = true };
-        stage.SetResourceReference(Panel.BackgroundProperty, "ViewBg");
-        stage.Children.Add(host);
-        stage.Children.Add(msg);
+        _stage = new Grid { ClipToBounds = true };
+        _stage.SetResourceReference(Panel.BackgroundProperty, "ViewBg");
+        _stage.Children.Add(host);
+        _stage.Children.Add(_msg);
 
-        var status = new TextBlock { Padding = new Thickness(6, 2, 6, 2), TextTrimming = TextTrimming.CharacterEllipsis };
-        status.SetResourceReference(TextBlock.ForegroundProperty, "BarFg");
-        var bar = new Border { Child = status };
+        _status = new TextBlock { Padding = new Thickness(6, 2, 6, 2), TextTrimming = TextTrimming.CharacterEllipsis };
+        _status.SetResourceReference(TextBlock.ForegroundProperty, "BarFg");
+        var bar = new Border { Child = _status };
         bar.SetResourceReference(Border.BackgroundProperty, "BarBg");
 
-        var root = new Grid();
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _root = new Grid();
+        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(bar, 1);
-        root.Children.Add(stage);
-        root.Children.Add(bar);
-        win.Content = root;
+        _root.Children.Add(_stage);
+        _root.Children.Add(bar);
 
-        Decoded? cur = null;
-        double s = 1;
-        bool fit = true;
-        int version = 0;
+        _stage.SizeChanged += (_, _) => { if (_fit) Fit(); };
+        _stage.MouseWheel += (_, e) => ZoomAt(e.Delta > 0 ? 1.25 : 0.8, e.GetPosition(_stage));
+        _stage.MouseLeftButtonDown += OnMouseDown;
+        _stage.MouseMove += OnMouseMove;
+        _stage.MouseLeftButtonUp += (_, _) => _stage.ReleaseMouseCapture();
+        _stage.LostMouseCapture += (_, _) => { _dragging = false; _stage.Cursor = null; };
+    }
 
-        void UpdateStatus()
+    public FrameworkElement Element => _root;
+    public string InitialTitle => _displayTitle ?? _files[_index];
+    public string? LastPath => _files[_index];
+    public event Action<string>? TitleChanged;
+
+    public void Start() => Go(_index);
+
+    /// <summary>Після закриття шару запізнілі результати декодування ігноруються.</summary>
+    public void Dispose() => _version++;
+
+    public bool HandleKey(Key key, ModifierKeys modifiers)
+    {
+        var center = new Point(_stage.ActualWidth / 2, _stage.ActualHeight / 2);
+        switch (key)
         {
-            if (cur == null) return;
-            status.Text = Loc.GetStringForKey("viewer.status", Path.GetFileName(files[index]),
-                cur.Width, cur.Height, cur.FileSize, (int)Math.Round(s * 100), index + 1, files.Count);
+            case Key.Left:
+            case Key.PageUp: Go(_index - 1); break;
+            case Key.Right:
+            case Key.PageDown: Go(_index + 1); break;
+            case Key.Home: Go(0); break;
+            case Key.End: Go(_files.Count - 1); break;
+
+            case Key.Add:
+            case Key.OemPlus: ZoomAt(1.25, center); break;
+            case Key.Subtract:
+            case Key.OemMinus: ZoomAt(0.8, center); break;
+
+            case Key.D0:
+            case Key.NumPad0:
+            case Key.Multiply: Fit(); break;
+            case Key.D1:
+            case Key.NumPad1: Actual(); break;
+
+            default: return false;
         }
+        return true;
+    }
 
-        void ApplyScale(double value, double tx, double ty)
+    // ───────────── масштаб і зсув ─────────────
+
+    void UpdateStatus()
+    {
+        if (_cur == null) return;
+        _status.Text = Loc.GetStringForKey("viewer.status", Path.GetFileName(_files[_index]),
+            _cur.Width, _cur.Height, _cur.FileSize, (int)Math.Round(_s * 100), _index + 1, _files.Count);
+    }
+
+    void ApplyScale(double value, double tx, double ty)
+    {
+        _s = Math.Clamp(value, 0.02, 32);
+        _scale.ScaleX = _scale.ScaleY = _s;
+        _move.X = tx;
+        _move.Y = ty;
+        // при сильному збільшенні показуємо чіткі пікселі, інакше — якісне згладжування
+        RenderOptions.SetBitmapScalingMode(_img, _s >= 2 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
+        UpdateStatus();
+    }
+
+    void Fit()
+    {
+        _fit = true;
+        if (_cur == null) return;
+        double vw = _stage.ActualWidth, vh = _stage.ActualHeight;
+        double f = (vw <= 0 || vh <= 0) ? 1 : Math.Min(1.0, Math.Min(vw / _cur.Width, vh / _cur.Height));
+        ApplyScale(f, 0, 0);
+    }
+
+    void Actual()
+    {
+        _fit = false;
+        ApplyScale(1, 0, 0);
+    }
+
+    // Збільшення/зменшення так, щоб точка під курсором лишалася на місці.
+    void ZoomAt(double factor, Point p)
+    {
+        if (_cur == null) return;
+        _fit = false;
+        double ns = Math.Clamp(_s * factor, 0.02, 32);
+        double k = ns / _s;
+        double dx = p.X - _stage.ActualWidth / 2, dy = p.Y - _stage.ActualHeight / 2;
+        ApplyScale(ns, dx - k * (dx - _move.X), dy - k * (dy - _move.Y));
+    }
+
+    void OnMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2) { if (_fit) Actual(); else Fit(); return; }
+        if (_cur == null) return;
+        _dragging = true;
+        _last = e.GetPosition(_stage);
+        _stage.CaptureMouse();
+        _stage.Cursor = Cursors.SizeAll;
+    }
+
+    void OnMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_dragging) return;
+        var p = e.GetPosition(_stage);
+        _move.X += p.X - _last.X;
+        _move.Y += p.Y - _last.Y;
+        _last = p;
+    }
+
+    // ───────────── завантаження ─────────────
+
+    async void Go(int i)
+    {
+        if (i < 0 || i >= _files.Count) return;
+        int v = ++_version;
+        _index = i;
+        string p = _files[i];
+        TitleChanged?.Invoke(_displayTitle ?? p);
+        _status.Text = Loc.GetStringForKey("viewer.loading");
+        try
         {
-            s = Math.Clamp(value, 0.02, 32);
-            scale.ScaleX = scale.ScaleY = s;
-            move.X = tx;
-            move.Y = ty;
-            // при сильному збільшенні показуємо чіткі пікселі, інакше — якісне згладжування
-            RenderOptions.SetBitmapScalingMode(img, s >= 2 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
-            UpdateStatus();
+            var d = await Task.Run(() => ImageViewer.Decode(p));
+            if (v != _version) return;   // за цей час відкрили інше зображення або закрили шар
+            _cur = d;
+            _msg.Text = "";
+            _img.Source = d.Bitmap;
+            _img.Width = d.Width;
+            _img.Height = d.Height;
+            Canvas.SetLeft(_img, -d.Width / 2.0);   // центр зображення збігається з центром сцени
+            Canvas.SetTop(_img, -d.Height / 2.0);
+            Fit();
         }
-
-        void Fit()
+        catch (Exception ex)
         {
-            fit = true;
-            if (cur == null) return;
-            double vw = stage.ActualWidth, vh = stage.ActualHeight;
-            double f = (vw <= 0 || vh <= 0) ? 1 : Math.Min(1.0, Math.Min(vw / cur.Width, vh / cur.Height));
-            ApplyScale(f, 0, 0);
+            if (v != _version) return;
+            _cur = null;
+            _img.Source = null;
+            _msg.Text = Loc.GetStringForKey("viewer.error", ex.Message);
+            _status.Text = p;
         }
-
-        void Actual()
-        {
-            fit = false;
-            ApplyScale(1, 0, 0);
-        }
-
-        // Збільшення/зменшення так, щоб точка під курсором лишалася на місці.
-        void ZoomAt(double factor, Point p)
-        {
-            if (cur == null) return;
-            fit = false;
-            double ns = Math.Clamp(s * factor, 0.02, 32);
-            double k = ns / s;
-            double dx = p.X - stage.ActualWidth / 2, dy = p.Y - stage.ActualHeight / 2;
-            ApplyScale(ns, dx - k * (dx - move.X), dy - k * (dy - move.Y));
-        }
-
-        async void Go(int i)
-        {
-            if (i < 0 || i >= files.Count) return;
-            int v = ++version;
-            index = i;
-            string p = files[i];
-            win.Title = p;
-            status.Text = Loc.GetStringForKey("viewer.loading");
-            try
-            {
-                var d = await Task.Run(() => Decode(p));
-                if (v != version) return;   // за цей час відкрили інше зображення
-                cur = d;
-                msg.Text = "";
-                img.Source = d.Bitmap;
-                img.Width = d.Width;
-                img.Height = d.Height;
-                Canvas.SetLeft(img, -d.Width / 2.0);   // центр зображення збігається з центром сцени
-                Canvas.SetTop(img, -d.Height / 2.0);
-                Fit();
-            }
-            catch (Exception ex)
-            {
-                if (v != version) return;
-                cur = null;
-                img.Source = null;
-                msg.Text = Loc.GetStringForKey("viewer.error", ex.Message);
-                status.Text = p;
-            }
-        }
-
-        stage.SizeChanged += (_, _) => { if (fit) Fit(); };
-        stage.MouseWheel += (_, e) => ZoomAt(e.Delta > 0 ? 1.25 : 0.8, e.GetPosition(stage));
-
-        bool dragging = false;
-        Point last = default;
-        stage.MouseLeftButtonDown += (_, e) =>
-        {
-            if (e.ClickCount == 2) { if (fit) Actual(); else Fit(); return; }
-            if (cur == null) return;
-            dragging = true;
-            last = e.GetPosition(stage);
-            stage.CaptureMouse();
-            stage.Cursor = Cursors.SizeAll;
-        };
-        stage.MouseMove += (_, e) =>
-        {
-            if (!dragging) return;
-            var p = e.GetPosition(stage);
-            move.X += p.X - last.X;
-            move.Y += p.Y - last.Y;
-            last = p;
-        };
-        stage.MouseLeftButtonUp += (_, _) => stage.ReleaseMouseCapture();
-        stage.LostMouseCapture += (_, _) => { dragging = false; stage.Cursor = null; };
-
-        win.PreviewKeyDown += (_, e) =>
-        {
-            var k = e.Key == Key.System ? e.SystemKey : e.Key;
-            var center = new Point(stage.ActualWidth / 2, stage.ActualHeight / 2);
-            switch (k)
-            {
-                case Key.Escape:
-                case Key.F3:
-                case Key.F10: win.Close(); break;
-
-                case Key.Left:
-                case Key.PageUp: Go(index - 1); break;
-                case Key.Right:
-                case Key.PageDown: Go(index + 1); break;
-                case Key.Home: Go(0); break;
-                case Key.End: Go(files.Count - 1); break;
-
-                case Key.Add:
-                case Key.OemPlus: ZoomAt(1.25, center); break;
-                case Key.Subtract:
-                case Key.OemMinus: ZoomAt(0.8, center); break;
-
-                case Key.D0:
-                case Key.NumPad0:
-                case Key.Multiply: Fit(); break;
-                case Key.D1:
-                case Key.NumPad1: Actual(); break;
-
-                default: return;
-            }
-            e.Handled = true;
-        };
-
-        win.Loaded += (_, _) => Go(index);
-        win.ShowDialog();
-        return files[index];
     }
 }

@@ -73,7 +73,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Каталог для панелі при старті: збережений, а якщо його вже немає — найближчий існуючий батьківський.
+    /// Каталог для панелі при старті: збережений, а якщо його вже немає — найближчий наявний батьківський.
     /// Мережеві шляхи не перевіряємо й не відновлюємо: звернення до недоступного ресурсу
     /// може підвісити запуск на десятки секунд.
     /// </summary>
@@ -116,6 +116,7 @@ public partial class MainWindow : Window
     // Closing спрацьовує і для F10 / Alt+F4 / кнопки закриття, і при завершенні сеансу Windows.
     protected override void OnClosing(CancelEventArgs e)
     {
+        Viewer.Close();
         SaveSession();
         ArchiveFs.CleanTemp();
         base.OnClosing(e);
@@ -152,6 +153,9 @@ public partial class MainWindow : Window
         RightPanel.SetActive(p == RightPanel);
     }
 
+    // у режимі переглядача на рядку F-клавіш лишаються лише «закрити» на F3 і F10
+    bool _viewerMode;
+
     void BuildFKeyBar()
     {
         FKeyBar.Children.Clear();
@@ -161,7 +165,10 @@ public partial class MainWindow : Window
             var tb = new TextBlock { Padding = new Thickness(2, 1, 2, 1) };
             var num = new Run(n.ToString());
             num.SetResourceReference(TextElement.ForegroundProperty, "FKeyNumFg");
-            var lbl = new Run(Loc.GetStringForKey("fkey." + n).PadRight(8));
+            string label = _viewerMode
+                ? (n is 3 or 10 ? Loc.GetStringForKey("fkey.viewerClose") : "")
+                : Loc.GetStringForKey("fkey." + n);
+            var lbl = new Run(label.PadRight(8));
             lbl.SetResourceReference(TextElement.ForegroundProperty, "FKeyLblFg");
             lbl.SetResourceReference(TextElement.BackgroundProperty, "FKeyLblBg");
             tb.Inlines.Add(num);
@@ -177,6 +184,14 @@ public partial class MainWindow : Window
 
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (Viewer.IsOpen)
+        {
+            var viewerKey = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (viewerKey == Key.F4 && Keyboard.Modifiers == ModifierKeys.Alt) return;   // закриття вікна
+            if (Viewer.HandleKey(viewerKey, Keyboard.Modifiers)) e.Handled = true;
+            return;   // решту клавіш (прокрутка, копіювання тексту) отримує сам переглядач, а не панелі
+        }
+
         if (_busy)
         {
             // операція триває: клавіші не обробляємо (крім Alt+F4 — закриття вікна)
@@ -240,10 +255,16 @@ public partial class MainWindow : Window
 
     void RunFKey(int n)
     {
+        if (Viewer.IsOpen)
+        {
+            if (n is 3 or 10) Viewer.Close();   // у переглядачі діють лише F3 і F10 — закрити
+            return;
+        }
+
         switch (n)
         {
             case 1: ShowHelp(); break;
-            case 3: ViewCurrent(); break;
+            case 3: RunSafe(ViewCurrentAsync); return;
             case 4: EditCurrent(); break;
             case 5: RunSafe(() => CopyMoveAsync(false)); return;
             case 6: RunSafe(() => CopyMoveAsync(true)); return;
@@ -324,41 +345,83 @@ public partial class MainWindow : Window
 
     void ShowHelp() => MessageBox.Show(this, Loc.GetStringForKey("help.text"), Loc.GetStringForKey("help.title"));
 
-    void ViewCurrent()
+    /// <summary>F3: на каталозі — розмір, на файлі — шар переглядача (текст, hex або зображення).</summary>
+    async Task ViewCurrentAsync()
     {
+        if (Viewer.IsOpen) return;
+
         // F3 на каталозі — підрахунок його розміру
         if (_active.Current is { IsReal: true, IsDir: true } dir)
         {
-            var panel = _active;
-            RunSafe(() => ShowDirSizeAsync(panel, dir));
+            await ShowDirSizeAsync(_active, dir);
             return;
         }
 
         if (_active.Current is not { IsReal: true, IsDir: false } c) return;
 
-        if (_active.IsArchive)
+        var panel = _active;
+        string path = c.FullPath;
+        if (panel.IsArchive)
         {
-            var panel = _active;
-            RunSafe(() => ViewArchiveItemAsync(panel, c));
+            // файл з архіву спершу розпаковується в тимчасову папку
+            var temp = await ExtractToTempAsync(panel, c);
+            if (temp == null)
+            {
+                panel.FocusCurrent();
+                return;
+            }
+            path = temp;
+        }
+
+        IViewerContent content;
+        string title;
+        try
+        {
+            if (ImageViewer.IsImage(c.Ext))
+            {
+                // ←/→ у переглядачі перемикають зображення поточного каталогу в порядку панелі
+                var images = panel.IsArchive
+                    ? new List<string> { path }
+                    : panel.Items.Where(i => i.IsReal && !i.IsDir && ImageViewer.IsImage(i.Ext)).Select(i => i.FullPath).ToList();
+                var image = new ImageViewContent(path, images, panel.IsArchive ? c.FullPath : null);
+                content = image;
+                title = image.InitialTitle;
+            }
+            else
+            {
+                var text = new TextViewContent(path);
+                content = text;
+                title = panel.IsArchive ? c.FullPath : text.Title;
+            }
+        }
+        catch (Exception ex)
+        {
+            Error(ex.Message);
+            panel.FocusCurrent();
             return;
         }
 
-        if (ImageViewer.IsImage(c.Ext))
+        string? last = await OpenViewerAsync(title, content);
+
+        // курсор панелі стає на останнє переглянуте зображення
+        if (last != null && !panel.IsArchive)
         {
-            // ←/→ у переглядачі перемикають зображення поточного каталогу в порядку панелі
-            var images = _active.Items
-                .Where(i => i.IsReal && !i.IsDir && ImageViewer.IsImage(i.Ext))
-                .Select(i => i.FullPath)
-                .ToList();
-            var last = ImageViewer.Show(this, c.FullPath, images);
-
-            // курсор панелі стає на останнє переглянуте зображення
-            var back = _active.Items.FirstOrDefault(i => string.Equals(i.FullPath, last, StringComparison.OrdinalIgnoreCase));
-            if (back != null) _active.SelectItem(back);
-            return;
+            var back = panel.Items.FirstOrDefault(i => string.Equals(i.FullPath, last, StringComparison.OrdinalIgnoreCase));
+            if (back != null) panel.SelectItem(back);
         }
+        panel.FocusCurrent();
+    }
 
-        Dialogs.View(this, c.FullPath);
+    async Task<string?> OpenViewerAsync(string title, IViewerContent content)
+    {
+        _viewerMode = true;
+        BuildFKeyBar();
+        try { return await Viewer.ShowAsync(title, content); }
+        finally
+        {
+            _viewerMode = false;
+            BuildFKeyBar();
+        }
     }
 
     void EditCurrent()
@@ -742,17 +805,6 @@ public partial class MainWindow : Window
             result = ArchiveFs.ExtractToTemp(arch, entry, ctx);
         });
         return cancelled ? null : result;
-    }
-
-    async Task ViewArchiveItemAsync(FilePanel panel, FileItem c)
-    {
-        var temp = await ExtractToTempAsync(panel, c);
-        if (temp != null)
-        {
-            if (ImageViewer.IsImage(c.Ext)) ImageViewer.Show(this, temp, new[] { temp });
-            else Dialogs.View(this, temp);
-        }
-        panel.FocusCurrent();
     }
 
     void OnArchiveFile(FilePanel panel, FileItem it) => RunSafe(async () =>
