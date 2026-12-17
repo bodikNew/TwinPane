@@ -69,6 +69,7 @@
   "archive.passwordPrompt": "The archive «{0}» is encrypted. Enter the password:",
   "archive.passwordWrong": "The password for «{0}» was not accepted (or the archive is damaged). Try again.",
   "archive.encryptedReadOnly": "An encrypted archive is read-only: you can view and extract files, but not modify it.",
+  "archive.passwordRequired": "The archive «{0}» is encrypted and no password was provided.",
   "options.size": "Font size:",
   "theme.classic": "Classic (blue)",
   "theme.light": "Light",

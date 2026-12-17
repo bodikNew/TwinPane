@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO;
 using Xunit;
 
 namespace TwinPane.Tests;
@@ -151,5 +152,91 @@ public class OpContextTests
         for (int i = 0; i < 20; i++) ctx.Report();   // майже одразу після попереднього — відкидаються
 
         Assert.True(capture.Reports.Count < 5);
+    }
+}
+
+public class ProgressFileStreamTests : IDisposable
+{
+    readonly TempDir _t = new();
+    public void Dispose() => _t.Dispose();
+
+    string MakeFile(int size)
+    {
+        var path = _t.P("data.bin");
+        var data = new byte[size];
+        new Random(7).NextBytes(data);
+        File.WriteAllBytes(path, data);
+        return path;
+    }
+
+    [Fact]
+    public void Read_ReportsPositionInArchive_WhenSourceProgressIsOn()
+    {
+        var path = MakeFile(100_000);
+        var ctx = new OpContext { SourceProgress = true };
+        using var stream = new ProgressFileStream(path, ctx);
+        var buf = new byte[30_000];
+
+        int n = stream.Read(buf, 0, buf.Length);
+
+        Assert.Equal(30_000, n);
+        Assert.Equal(30_000, ctx.DoneBytes);   // прогрес = позиція в архіві
+        stream.Seek(10_000, SeekOrigin.Begin);
+        stream.Read(buf, 0, 5_000);
+        Assert.Equal(15_000, ctx.DoneBytes);   // після повернення назад лічильник теж іде назад
+    }
+
+    [Fact]
+    public void Read_DoesNotTouchCounters_WhenSourceProgressIsOff()
+    {
+        var path = MakeFile(10_000);
+        var ctx = new OpContext();
+        using var stream = new ProgressFileStream(path, ctx);
+
+        stream.Read(new byte[5_000], 0, 5_000);
+
+        Assert.Equal(0, ctx.DoneBytes);
+        Assert.False(ctx.SourceProgress);
+    }
+
+    [Fact]
+    public void Read_AfterCancellation_Throws()
+    {
+        var path = MakeFile(10_000);
+        using var cts = new CancellationTokenSource();
+        var ctx = new OpContext { Ct = cts.Token };
+        using var stream = new ProgressFileStream(path, ctx);
+        stream.Read(new byte[100], 0, 100);
+
+        cts.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() => stream.Read(new byte[100], 0, 100));
+    }
+
+    [Fact]
+    public void Stream_IsSeekableAndReadOnly()
+    {
+        var path = MakeFile(1_000);
+        using var stream = new ProgressFileStream(path, new OpContext());
+
+        Assert.True(stream.CanRead);
+        Assert.True(stream.CanSeek);
+        Assert.False(stream.CanWrite);
+        Assert.Equal(1_000, stream.Length);
+        stream.Position = 400;
+        Assert.Equal(400, stream.Position);
+        Assert.Throws<NotSupportedException>(() => stream.Write(new byte[1], 0, 1));
+    }
+
+    [Fact]
+    public void Stream_ReleasesFileOnDispose()
+    {
+        var path = MakeFile(1_000);
+        var stream = new ProgressFileStream(path, new OpContext());
+
+        stream.Dispose();
+
+        File.Delete(path);   // файл не заблоковано
+        Assert.False(File.Exists(path));
     }
 }

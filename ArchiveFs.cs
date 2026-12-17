@@ -79,7 +79,7 @@ public static class ArchiveFs
             if (TrySplit(path, out var archive, out var inner)) return DirExists(archive, inner);
             return Directory.Exists(path);
         }
-        catch (ArchivePasswordException) { return true; }   // архів є, просто потрібен пароль
+        catch (OperationCanceledException) { return true; }   // архів є, просто не введено пароль
         catch { return false; }
     }
 
@@ -107,13 +107,23 @@ public static class ArchiveFs
     {
         public sealed record Item(string Name, bool IsDir, long Size, DateTime Time, bool Encrypted, Func<Stream> Open);
 
-        readonly ZipArchive? _zip;
-        readonly SharpCompress.Archives.IArchive? _other;
+        readonly string _path;
+        readonly OpContext? _ctx;
+        Stream? _stream;
+        ZipArchive? _zip;
+        SharpCompress.Archives.IArchive? _other;
+        List<SharpCompress.Archives.IArchiveEntry> _entries = new();
+        string? _openedWithPassword;
         public List<Item> Items { get; } = new();
 
-        public ArchiveReader(string path)
+        /// <summary>Прогрес рахується за прочитаним обсягом архіву (див. OpContext.SourceProgress).</summary>
+        public bool SourceProgress => _ctx != null && _zip == null;
+
+        /// <summary>З ctx читання архіву (7z, RAR, зашифрований ZIP) звітує про прогрес і скасовується.</summary>
+        public ArchiveReader(string path, OpContext? ctx = null)
         {
-            string? password = ArchivePasswords.Get(path);
+            _path = path;
+            _ctx = ctx;
 
             // звичайний ZIP читаємо вбудованими засобами .NET; усе інше (7z, RAR, зашифрований ZIP) — SharpCompress
             if (IsZip(path) && !ZipHasEncryption(path))
@@ -124,42 +134,99 @@ public static class ArchiveFs
                 return;
             }
 
+            // Зашифровані імена (заголовки) 7z/RAR: без пароля архів не відкрити зовсім, тож питаємо одразу.
+            // Якщо зашифровано лише вміст, список видно без пароля, і пароль питається пізніше, при читанні запису.
+            string? password = ArchivePasswords.Get(path);
+            for (;;)
+            {
+                try
+                {
+                    OpenOther(password);
+                    break;
+                }
+                catch (Exception ex) when (IsPasswordFailure(ex, password != null) && ArchivePasswords.Provider != null)
+                {
+                    _other?.Dispose();
+                    _other = null;
+                    password = ArchivePasswords.Ask(path, wrong: password != null);
+                }
+            }
+
+            for (int i = 0; i < _entries.Count; i++)
+            {
+                int index = i;
+                var e = _entries[i];
+                Items.Add(new Item(Norm(e.Key ?? ""), e.IsDirectory, e.Size,
+                                   e.LastModifiedTime ?? new DateTime(1980, 1, 1), e.IsEncrypted,
+                                   () => OpenEntry(index)));
+            }
+        }
+
+        void OpenOther(string? password)
+        {
             var options = new SharpCompress.Readers.ReaderOptions();
             var enc = NameEncoding();
             if (enc != null) options.ArchiveEncoding = new SharpCompress.Common.ArchiveEncoding { Default = enc };
             if (password != null) options.Password = password;
 
+            _stream?.Dispose();
+            _stream = null;
             try
             {
-                _other = SharpCompress.Archives.ArchiveFactory.Open(path, options);
-                foreach (var e in _other.Entries)
+                if (_ctx != null)
                 {
-                    bool encrypted = e.IsEncrypted;
-                    Items.Add(new Item(Norm(e.Key ?? ""), e.IsDirectory, e.Size,
-                                       e.LastModifiedTime ?? new DateTime(1980, 1, 1), encrypted,
-                                       () => OpenEntry(path, e, encrypted, password)));
+                    // читання йде через обгортку: вона звітує про прогрес і дозволяє скасувати довге розпаковування
+                    _stream = new ProgressFileStream(_path, _ctx);
+                    options.LeaveStreamOpen = true;   // потік закриваємо самі
+                    _other = SharpCompress.Archives.ArchiveFactory.Open(_stream, options);
                 }
+                else
+                {
+                    _other = SharpCompress.Archives.ArchiveFactory.Open(_path, options);
+                }
+                _entries = _other.Entries.ToList();
             }
-            catch (Exception ex) when (IsPasswordFailure(ex, password != null))
+            catch
             {
-                // зашифровані імена (заголовки) 7z/RAR або неправильний пароль до них
-                _other?.Dispose();
-                throw new ArchivePasswordException(path, password != null, ex);
+                _stream?.Dispose();
+                _stream = null;
+                throw;
             }
+            _openedWithPassword = password;
         }
 
-        static Stream OpenEntry(string path, SharpCompress.Archives.IArchiveEntry e, bool encrypted, string? password)
+        /// <summary>
+        /// Відкриває потік запису. Для зашифрованого запису без пароля (або з паролем, що не підійшов)
+        /// просить пароль у ArchivePasswords.Provider й пробує знову, не перериваючи операцію.
+        /// </summary>
+        Stream OpenEntry(int index)
         {
-            if (encrypted && password == null) throw new ArchivePasswordException(path, false);
-            try
+            if (!_entries[index].IsEncrypted) return _entries[index].OpenEntryStream();
+
+            string? password = ArchivePasswords.Get(_path);
+            bool wrong = false;
+            for (;;)
             {
-                var stream = e.OpenEntryStream();
-                // помилка читання зашифрованого запису найімовірніше означає неправильний пароль
-                return encrypted ? new PasswordGuardStream(stream, path) : stream;
-            }
-            catch (Exception ex) when (encrypted && ex is not OperationCanceledException and not ArchivePasswordException)
-            {
-                throw new ArchivePasswordException(path, true, ex);
+                if (password == null) password = ArchivePasswords.Ask(_path, wrong);
+
+                // пароль задається під час відкриття архіву, тож новий пароль вимагає перевідкриття
+                if (password != _openedWithPassword)
+                {
+                    _other?.Dispose();
+                    OpenOther(password);
+                }
+
+                try
+                {
+                    return new DecryptionGuardStream(_entries[index].OpenEntryStream(), _path);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException && ArchivePasswords.Provider != null)
+                {
+                    // не вдалося розшифрувати початок запису: найімовірніше, неправильний пароль
+                    ArchivePasswords.Remove(_path);
+                    password = null;
+                    wrong = true;
+                }
             }
         }
 
@@ -167,6 +234,7 @@ public static class ArchiveFs
         {
             _zip?.Dispose();
             _other?.Dispose();
+            _stream?.Dispose();
         }
     }
 
@@ -315,7 +383,7 @@ public static class ArchiveFs
         {
             ctx.Ct.ThrowIfCancellationRequested();
             to.Write(buf, 0, n);
-            ctx.DoneBytes += n;
+            if (!ctx.SourceProgress) ctx.DoneBytes += n;   // інакше прогрес веде ProgressFileStream
             ctx.Report();
         }
     }
@@ -355,60 +423,70 @@ public static class ArchiveFs
                                  bool overwrite, OpContext ctx, List<string> errs)
     {
         var done = new bool[jobs.Count];
-        using var reader = new ArchiveReader(archive);
+        using var reader = new ArchiveReader(archive, ctx);
         var all = reader.Items;
 
-        // зашифровані записи без пароля: просимо пароль одразу, поки нічого не розпаковано
-        if (ArchivePasswords.Get(archive) == null)
+        long savedTotal = ctx.TotalBytes;
+        if (reader.SourceProgress)
         {
-            foreach (var (entry, isDir, _) in jobs)
-            {
-                if (all.Any(x => x.Encrypted && !x.IsDir &&
-                                 (Eq(x.Name, entry) || (isDir && x.Name.StartsWith(entry + "/", OIC)))))
-                    throw new ArchivePasswordException(archive, false);
-            }
+            ctx.SourceProgress = true;
+            ctx.TotalBytes = new FileInfo(archive).Length;
+            ctx.DoneBytes = 0;
         }
 
-        for (int i = 0; i < jobs.Count; i++)
+        try
         {
-            ctx.Ct.ThrowIfCancellationRequested();
-            var (entry, isDir, dest) = jobs[i];
-            ctx.ItemIndex = i + 1;
-            ctx.CurrentName = LastSegment(entry);
-            ctx.Report(force: true);
-
-            int errorsBefore = errs.Count;
-            bool skipped = false;
-            try
+            for (int i = 0; i < jobs.Count; i++)
             {
-                if (!isDir)
+                ctx.Ct.ThrowIfCancellationRequested();
+                var (entry, isDir, dest) = jobs[i];
+                ctx.ItemIndex = i + 1;
+                ctx.CurrentName = LastSegment(entry);
+                ctx.Report(force: true);
+
+                int errorsBefore = errs.Count;
+                bool skipped = false;
+                try
                 {
-                    var hit = all.FirstOrDefault(x => !x.IsDir && Eq(x.Name, entry));
-                    if (hit == null) throw new FileNotFoundException(entry);
-                    if (!ExtractFile(hit, dest, overwrite, ctx)) skipped = true;
-                }
-                else
-                {
-                    Directory.CreateDirectory(dest);
-                    string pre = entry + "/";
-                    foreach (var x in all.Where(x => x.Name.StartsWith(pre, OIC)))
+                    if (!isDir)
                     {
-                        ctx.Ct.ThrowIfCancellationRequested();
-                        try
+                        var hit = all.FirstOrDefault(x => !x.IsDir && Eq(x.Name, entry));
+                        if (hit == null) throw new FileNotFoundException(entry);
+                        if (!ExtractFile(hit, dest, overwrite, ctx)) skipped = true;
+                    }
+                    else
+                    {
+                        Directory.CreateDirectory(dest);
+                        string pre = entry + "/";
+                        foreach (var x in all.Where(x => x.Name.StartsWith(pre, OIC)))
                         {
-                            string target = SafeJoin(dest, x.Name[pre.Length..]);
-                            if (x.IsDir) Directory.CreateDirectory(target);
-                            else if (!ExtractFile(x, target, overwrite, ctx)) skipped = true;
+                            ctx.Ct.ThrowIfCancellationRequested();
+                            try
+                            {
+                                string target = SafeJoin(dest, x.Name[pre.Length..]);
+                                if (x.IsDir) Directory.CreateDirectory(target);
+                                else if (!ExtractFile(x, target, overwrite, ctx)) skipped = true;
+                            }
+                            catch (OperationCanceledException) { throw; }
+                            catch (Exception ex) { errs.Add($"{x.Name}: {ex.Message}"); }
                         }
-                        catch (Exception ex0) when (ex0 is OperationCanceledException or ArchivePasswordException) { throw; }
-                        catch (Exception ex) { errs.Add($"{x.Name}: {ex.Message}"); }
                     }
                 }
-            }
-            catch (Exception ex0) when (ex0 is OperationCanceledException or ArchivePasswordException) { throw; }
-            catch (Exception ex) { errs.Add($"{entry}: {ex.Message}"); }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) { errs.Add($"{entry}: {ex.Message}"); }
 
-            done[i] = errs.Count == errorsBefore && !skipped;
+                done[i] = errs.Count == errorsBefore && !skipped;
+            }
+        }
+        finally
+        {
+            if (ctx.SourceProgress)
+            {
+                // далі (наприклад, додавання в інший архів) прогрес знову рахується за байтами даних
+                ctx.SourceProgress = false;
+                ctx.TotalBytes = savedTotal;
+                ctx.DoneBytes = 0;
+            }
         }
         return done;
     }
@@ -652,24 +730,20 @@ public static class ArchiveFs
     }
 }
 
-/// <summary>Архів (або його записи) зашифровано: потрібен пароль (Wrong — раніше введений не підійшов).</summary>
-public sealed class ArchivePasswordException : Exception
-{
-    public string Archive { get; }
-    public bool Wrong { get; }
-
-    public ArchivePasswordException(string archive, bool wrong, Exception? inner = null)
-        : base(Loc.GetStringForKey(wrong ? "archive.passwordWrong" : "archive.passwordPrompt", Path.GetFileName(archive)), inner)
-    {
-        Archive = archive;
-        Wrong = wrong;
-    }
-}
-
-/// <summary>Паролі архівів, введені в цьому сеансі. Лише в пам'яті: на диск не записуються й зникають при виході.</summary>
+/// <summary>
+/// Паролі архівів. Введені в цьому сеансі зберігаються лише в пам'яті (на диск не записуються).
+/// Коли пароль потрібен, ArchiveFs питає його тут через Provider просто на місці, без винятків і без
+/// перезапуску операції.
+/// </summary>
 public static class ArchivePasswords
 {
     static readonly Dictionary<string, string> Map = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Запит пароля в користувача: (архів, чи не підійшов попередній пароль) → пароль або null, якщо
+    /// користувач відмовився. Реєструється інтерфейсом; може викликатися з будь-якого потоку.
+    /// </summary>
+    public static Func<string, bool, string?>? Provider { get; set; }
 
     public static string? Get(string archive)
     {
@@ -680,18 +754,61 @@ public static class ArchivePasswords
     {
         lock (Map) Map[archive] = password;
     }
+
+    public static void Remove(string archive)
+    {
+        lock (Map) Map.Remove(archive);
+    }
+
+    /// <summary>
+    /// Просить пароль через Provider, запам'ятовує й повертає його. Відмова користувача — OperationCanceledException
+    /// (це звичайний спосіб скасувати операцію). Без Provider кидає IOException.
+    /// </summary>
+    public static string Ask(string archive, bool wrong)
+    {
+        var provider = Provider;
+        if (provider == null)
+            throw new IOException(Loc.GetStringForKey(wrong ? "archive.passwordWrong" : "archive.passwordRequired",
+                                                       Path.GetFileName(archive)));
+
+        var password = provider(archive, wrong);
+        if (password == null) throw new OperationCanceledException();
+
+        Set(archive, password);
+        return password;
+    }
 }
 
-/// <summary>Обгортка потоку зашифрованого запису: будь-яка помилка читання стає запитом пароля.</summary>
-internal sealed class PasswordGuardStream : Stream
+/// <summary>
+/// Потік зашифрованого запису. При створенні читає початок: на ньому зазвичай виявляється неправильний пароль
+/// (виняток іде до того, хто створює потік, і той питає пароль знову). Якщо помилка трапиться пізніше,
+/// пароль забувається, а користувач отримує звичайну помилку читання з підказкою про можливий неправильний пароль.
+/// </summary>
+internal sealed class DecryptionGuardStream : Stream
 {
+    const int HeadSize = 16 * 1024;
+
     readonly Stream _inner;
     readonly string _archive;
+    readonly byte[] _head = new byte[HeadSize];
+    readonly int _headLength;
+    int _headPosition;
 
-    public PasswordGuardStream(Stream inner, string archive)
+    public DecryptionGuardStream(Stream inner, string archive)
     {
         _inner = inner;
         _archive = archive;
+        try
+        {
+            int total = 0, n;
+            while (total < HeadSize && (n = inner.Read(_head, total, HeadSize - total)) > 0) total += n;
+            _headLength = total;
+        }
+        catch
+        {
+            inner.Dispose();
+            throw;
+        }
     }
 
     public override bool CanRead => true;
@@ -708,10 +825,19 @@ internal sealed class PasswordGuardStream : Stream
 
     public override int Read(byte[] buffer, int offset, int count)
     {
-        try { return _inner.Read(buffer, offset, count); }
-        catch (Exception ex) when (ex is not OperationCanceledException and not ArchivePasswordException)
+        if (_headPosition < _headLength)
         {
-            throw new ArchivePasswordException(_archive, true, ex);
+            int n = Math.Min(count, _headLength - _headPosition);
+            Buffer.BlockCopy(_head, _headPosition, buffer, offset, n);
+            _headPosition += n;
+            return n;
+        }
+
+        try { return _inner.Read(buffer, offset, count); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ArchivePasswords.Remove(_archive);   // наступного разу пароль буде запитано знову
+            throw new IOException(Loc.GetStringForKey("archive.passwordWrong", Path.GetFileName(_archive)), ex);
         }
     }
 
@@ -722,6 +848,56 @@ internal sealed class PasswordGuardStream : Stream
     protected override void Dispose(bool disposing)
     {
         if (disposing) _inner.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>
+/// Файловий потік для читання архіву: перед кожним читанням перевіряє скасування (тож довге розпаковування
+/// суцільного архіву можна перервати) і, якщо ввімкнено OpContext.SourceProgress, веде прогрес за позицією в архіві.
+/// </summary>
+public sealed class ProgressFileStream : Stream
+{
+    readonly FileStream _file;
+    readonly OpContext _ctx;
+
+    public ProgressFileStream(string path, OpContext ctx)
+    {
+        _file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+        _ctx = ctx;
+    }
+
+    public override bool CanRead => true;
+    public override bool CanSeek => true;
+    public override bool CanWrite => false;
+    public override long Length => _file.Length;
+    public override long Position
+    {
+        get => _file.Position;
+        set => _file.Position = value;
+    }
+
+    public override void Flush() { }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        _ctx.Ct.ThrowIfCancellationRequested();
+        int n = _file.Read(buffer, offset, count);
+        if (_ctx.SourceProgress)
+        {
+            _ctx.DoneBytes = _file.Position;
+            _ctx.Report();
+        }
+        return n;
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => _file.Seek(offset, origin);
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _file.Dispose();
         base.Dispose(disposing);
     }
 }

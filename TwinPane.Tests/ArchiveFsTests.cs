@@ -365,12 +365,88 @@ public class ArchiveFsTests : IDisposable
     }
 
     [Fact]
-    public void PasswordException_CarriesArchiveAndWrongFlag()
+    public void Passwords_CanBeRemoved()
     {
-        var ex = new ArchivePasswordException(@"C:\x\a.7z", wrong: true);
+        var path = _t.P("secret-" + Guid.NewGuid().ToString("N") + ".7z");
+        ArchivePasswords.Set(path, "p");
 
-        Assert.Equal(@"C:\x\a.7z", ex.Archive);
-        Assert.True(ex.Wrong);
+        ArchivePasswords.Remove(path);
+
+        Assert.Null(ArchivePasswords.Get(path));
+    }
+
+    /// <summary>Підміняє Provider на час тесту й повертає старий.</summary>
+    static IDisposable UseProvider(Func<string, bool, string?>? provider)
+    {
+        var old = ArchivePasswords.Provider;
+        ArchivePasswords.Provider = provider;
+        return new Restore(() => ArchivePasswords.Provider = old);
+    }
+
+    sealed class Restore : IDisposable
+    {
+        readonly Action _action;
+        public Restore(Action action) => _action = action;
+        public void Dispose() => _action();
+    }
+
+    [Fact]
+    public void Ask_UsesProvider_StoresPassword_AndPassesWrongFlag()
+    {
+        var path = _t.P("secret-" + Guid.NewGuid().ToString("N") + ".7z");
+        var calls = new List<(string Archive, bool Wrong)>();
+        using var restore = UseProvider((archive, wrong) =>
+        {
+            calls.Add((archive, wrong));
+            return "secret";
+        });
+
+        var password = ArchivePasswords.Ask(path, wrong: true);
+
+        Assert.Equal("secret", password);
+        Assert.Equal("secret", ArchivePasswords.Get(path));   // запам'ятано до виходу
+        var call = Assert.Single(calls);
+        Assert.Equal(path, call.Archive);
+        Assert.True(call.Wrong);
+    }
+
+    [Fact]
+    public void Ask_WhenUserCancels_ThrowsOperationCanceled_AndStoresNothing()
+    {
+        var path = _t.P("secret-" + Guid.NewGuid().ToString("N") + ".7z");
+        using var restore = UseProvider((_, _) => null);
+
+        Assert.Throws<OperationCanceledException>(() => ArchivePasswords.Ask(path, wrong: false));
+        Assert.Null(ArchivePasswords.Get(path));
+    }
+
+    [Fact]
+    public void Ask_WithoutProvider_ThrowsIOException()
+    {
+        var path = _t.P("secret-" + Guid.NewGuid().ToString("N") + ".7z");
+        using var restore = UseProvider(null);
+
+        var ex = Assert.Throws<IOException>(() => ArchivePasswords.Ask(path, wrong: false));
+
         Assert.False(string.IsNullOrWhiteSpace(ex.Message));
+    }
+
+    [Fact]
+    public void Provider_CanBeCalledFromBackgroundThread()
+    {
+        var path = _t.P("secret-" + Guid.NewGuid().ToString("N") + ".7z");
+        int threadOfCall = -1;
+        using var restore = UseProvider((_, _) =>
+        {
+            threadOfCall = Environment.CurrentManagedThreadId;
+            return "pw";
+        });
+
+        string? result = null;
+        var worker = Task.Run(() => result = ArchivePasswords.Ask(path, false));
+        worker.Wait();
+
+        Assert.Equal("pw", result);
+        Assert.NotEqual(-1, threadOfCall);
     }
 }

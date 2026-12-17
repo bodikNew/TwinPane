@@ -28,6 +28,10 @@ public partial class MainWindow : Window
         LeftPanel.ArchiveFileActivated += OnArchiveFile;
         RightPanel.ArchiveFileActivated += OnArchiveFile;
         ArchiveFs.CleanTemp();   // залишки розпакованих файлів від попереднього запуску
+        ArchivePasswords.Provider = AskArchivePassword;
+        PreviewMouseDown += BlockMouseWhenBusy;
+        PreviewMouseUp += BlockMouseWhenBusy;
+        PreviewMouseWheel += BlockWheelWhenBusy;
 
         Loaded += (_, _) =>
         {
@@ -122,6 +126,24 @@ public partial class MainWindow : Window
     // (рамка й селектор) миготить, тому на цей час зміну активної панелі блокуємо.
     bool _lockActive;
 
+    // Під час операції ввід у головному вікні блокується, але саме вікно НЕ вимикається (IsEnabled = false):
+    // вимкнене вікно перефарбовує всі панелі в «неактивні» кольори й забирає фокус.
+    bool _busy;
+
+    // Кількість відкритих запитів пароля: поки запит відкритий, вікно прогресу не показується,
+    // інакше воно спливало б поверх діалогу.
+    int _prompting;
+
+    void BlockMouseWhenBusy(object sender, MouseButtonEventArgs e)
+    {
+        if (_busy) e.Handled = true;
+    }
+
+    void BlockWheelWhenBusy(object sender, MouseWheelEventArgs e)
+    {
+        if (_busy) e.Handled = true;
+    }
+
     void SetActive(FilePanel p)
     {
         if (_lockActive) return;
@@ -155,6 +177,14 @@ public partial class MainWindow : Window
 
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_busy)
+        {
+            // операція триває: клавіші не обробляємо (крім Alt+F4 — закриття вікна)
+            var k = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (!(k == Key.F4 && Keyboard.Modifiers == ModifierKeys.Alt)) e.Handled = true;
+            return;
+        }
+
         var key = e.Key == Key.System ? e.SystemKey : e.Key;   // Alt+Fx та F10 приходять як System
         var m = Keyboard.Modifiers;
         bool none = m == ModifierKeys.None, ctrl = m == ModifierKeys.Control,
@@ -582,7 +612,7 @@ public partial class MainWindow : Window
         var keepActive = _active;
         _lockActive = true;
         Title = "TwinPane — " + title.ToLowerInvariant() + "…";
-        IsEnabled = false;
+        _busy = true;
 
         var task = Task.Run(() =>
         {
@@ -596,12 +626,17 @@ public partial class MainWindow : Window
 
         try
         {
-            if (await Task.WhenAny(task, Task.Delay(250)) != task) dlg.Show();
+            if (await Task.WhenAny(task, Task.Delay(250)) != task)
+            {
+                // поки відкрито запит пароля, вікно прогресу не показуємо: воно опинилося б поверх діалогу
+                while (!task.IsCompleted && _prompting > 0) await Task.WhenAny(task, Task.Delay(100));
+                if (!task.IsCompleted) dlg.Show();
+            }
             await task;
         }
         finally
         {
-            IsEnabled = true;
+            _busy = false;
             Title = oldTitle;
             dlg.Finish();
 
@@ -620,21 +655,23 @@ public partial class MainWindow : Window
     // ───────────── ZIP як віртуальний каталог ─────────────
 
     /// <summary>
-    /// Виконує операцію; якщо архів зашифровано (або пароль не підійшов), питає пароль і повторює.
-    /// Повертає true, якщо користувач відмовився вводити пароль (як «скасовано»).
+    /// Запит пароля до архіву. Викликається з будь-якого потоку: з фонового (під час розпаковування)
+    /// фоновий потік чекає, поки користувач закриє діалог.
     /// </summary>
-    async Task<bool> RunWithPasswordAsync(Func<Task<bool>> run)
+    string? AskArchivePassword(string archive, bool wrong)
     {
-        for (;;)
-        {
-            try { return await run(); }
-            catch (ArchivePasswordException ex)
-            {
-                var pw = Dialogs.AskArchivePassword(this, ex.Archive, ex.Wrong);
-                if (pw == null) return true;
-                ArchivePasswords.Set(ex.Archive, pw);
-            }
-        }
+        if (Dispatcher.CheckAccess()) return ShowPasswordDialog(archive, wrong);
+        return Dispatcher.Invoke(() => ShowPasswordDialog(archive, wrong));
+    }
+
+    string? ShowPasswordDialog(string archive, bool wrong)
+    {
+        // Власник — вікно прогресу, якщо воно видиме (власне вікно завжди над своїм власником),
+        // інакше головне вікно; поки діалог відкритий, вікно прогресу не з'являється (_prompting).
+        Window owner = Application.Current.Windows.OfType<ProgressDialog>().FirstOrDefault(w => w.IsVisible) ?? (Window)this;
+        _prompting++;
+        try { return Dialogs.AskArchivePassword(owner, archive, wrong); }
+        finally { _prompting--; }
     }
 
     /// <summary>Розпаковує файл з архіву в тимчасову папку (з прогресом). null — скасовано.</summary>
@@ -643,13 +680,13 @@ public partial class MainWindow : Window
         string arch = panel.ArchivePath!;
         string entry = c.EntryName!;
         string? result = null;
-        bool cancelled = await RunWithPasswordAsync(() => RunOperationAsync(Loc.GetStringForKey("op.extract"), isBytes: true, work: ctx =>
+        bool cancelled = await RunOperationAsync(Loc.GetStringForKey("op.extract"), isBytes: true, work: ctx =>
         {
             ctx.ItemCount = 1;
             ctx.ItemIndex = 1;
             ctx.TotalBytes = c.Size;
             result = ArchiveFs.ExtractToTemp(arch, entry, ctx);
-        }));
+        });
         return cancelled ? null : result;
     }
 
@@ -879,11 +916,7 @@ public partial class MainWindow : Window
         }
 
         string caption = Loc.GetStringForKey(move ? "op.move" : "op.copy");
-        bool cancelled = await RunWithPasswordAsync(() =>
-        {
-            errors.Clear();   // при повторі після введення пароля починаємо з чистого списку помилок
-            return RunOperationAsync(caption, isBytes: true, errors: errors, estimate: Estimate, work: Work);
-        });
+        bool cancelled = await RunOperationAsync(caption, isBytes: true, errors: errors, estimate: Estimate, work: Work);
 
         if (cancelled) errors.Insert(0, Loc.GetStringForKey("op.cancelledCopy"));
         ShowErrors(errors);

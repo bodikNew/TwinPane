@@ -23,6 +23,13 @@ public sealed class OpContext
 
     public long TotalBytes;
     public long DoneBytes;
+
+    /// <summary>
+    /// Прогрес рахується за прочитаним обсягом самого архіву (а не за розпакованими байтами). Потрібно для суцільних
+    /// архівів 7z/RAR: щоб дістати один файл, їх доводиться розпаковувати від початку блоку, і без цього
+    /// смуга прогресу стояла б на нулі до самого кінця.
+    /// </summary>
+    public bool SourceProgress;
     public int ItemIndex;
     public int ItemCount;
     public string CurrentName = "";
