@@ -15,13 +15,13 @@ public class AppSettings
     public double FontSize { get; set; } = 16;
     public bool MonoOnly { get; set; } = true;
     /// <summary>Показувати приховані та системні файли (за замовчуванням ні).</summary>
-    public bool ShowHidden { get; set; } = false;
+    public bool ShowHidden { get; set; }
 
     /// <summary>Показувати значки файлів у колонці «Ім'я».</summary>
     public bool ShowIcons { get; set; } = true;
 
     /// <summary>Кодова сторінка імен у ZIP без прапорця UTF-8 (старі архіви): 0 — авто, 866, 1251.</summary>
-    public int ArchiveCodePage { get; set; } = 0;
+    public int ArchiveCodePage { get; set; }
 
     // Стан вікна (у device-independent одиницях WPF). null — ще ні разу не зберігалось.
     public double? WindowLeft { get; set; }
@@ -75,7 +75,7 @@ public static class ThemeManager
 {
     // Порядок кольорів у масивах нижче:
     static readonly string[] Keys =
-    {
+    [
         "Bg",        // фон вікна та панелей
         "BarBg",     // смуги шляху / підсумку, заголовки колонок
         "BarFg",     // текст шляху
@@ -93,10 +93,9 @@ public static class ThemeManager
         "FKeyBarBg", "FKeyNumFg", "FKeyLblBg", "FKeyLblFg",
         "ViewBg", "ViewFg",
         "ScrollTrack", "ScrollThumb"
-    };
+    ];
 
-    static readonly ThemeInfo Classic = new("Classic", "theme.classic", new[]
-    {
+    static readonly ThemeInfo Classic = new("Classic", "theme.classic", [
         "#000080", "#000060", "#FFFFFF", "#FFFF00", "#00FFFF",
         "#55FFFF", "#FFFFFF", "#5588AA", "#FFFF00",
         "#00AAAA", "#000000", "#800000",
@@ -104,10 +103,9 @@ public static class ThemeManager
         "#000000", "#D3D3D3", "#00FFFF", "#000000",
         "#000080", "#D3D3D3",
         "#000060", "#5588AA"
-    });
+    ]);
 
-    static readonly ThemeInfo Light = new("Light", "theme.light", new[]
-    {
+    static readonly ThemeInfo Light = new("Light", "theme.light", [
         "#F1F1F1", "#E6E9EE", "#1A1A1A", "#444444", "#333333",
         "#1A1A1A", "#0B3D91", "#8A8A8A", "#B00020",
         "#CCE4FF", "#000000", "#B00020",
@@ -115,10 +113,9 @@ public static class ThemeManager
         "#F3F3F3", "#555555", "#DDE3EA", "#111111",
         "#FFFFFF", "#111111",
         "#F0F0F0", "#B0B5BC"
-    });
+    ]);
 
-    static readonly ThemeInfo Dark = new("Dark", "theme.dark", new[]
-    {
+    static readonly ThemeInfo Dark = new("Dark", "theme.dark", [
         "#1E1E1E", "#2D2D30", "#E0E0E0", "#9CDCFE", "#BBBBBB",
         "#D4D4D4", "#7CC7FF", "#7A7A7A", "#FFD166",
         "#094771", "#FFFFFF", "#FFD166",
@@ -126,11 +123,11 @@ public static class ThemeManager
         "#252526", "#AAAAAA", "#3C3C3C", "#E0E0E0",
         "#1E1E1E", "#D4D4D4",
         "#1E1E1E", "#4A4A4A"
-    });
+    ]);
 
     static readonly ThemeInfo SystemTheme = new("System", "theme.system", Array.Empty<string>());
 
-    public static List<ThemeInfo> All { get; } = new() { Classic, Light, Dark, SystemTheme };
+    public static List<ThemeInfo> All { get; } = [Classic, Light, Dark, SystemTheme];
 
     /// <summary>Спрацьовує після зміни шрифта (панелі перераховують ширину колонок).</summary>
     public static event Action? FontApplied;
@@ -211,7 +208,7 @@ public static class ThemeManager
 /// <summary>Варіант кодування імен у ZIP для списку в діалозі опцій.</summary>
 public record ArchiveEncodingInfo(int Id)
 {
-    public static List<ArchiveEncodingInfo> All { get; } = new() { new(0), new(866), new(1251) };
+    public static List<ArchiveEncodingInfo> All { get; } = [new(0), new(866), new(1251)];
 
     public string Title => Id switch
     {

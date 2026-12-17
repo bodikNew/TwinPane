@@ -63,7 +63,7 @@ public static class ImageViewer
         var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
-            // у SkiaSharp 2.88 SKBitmap не має ReadPixels — читаємо через SKImage,
+            // читаємо через SKImage для ReadPixels,
             // який заодно конвертує формат пікселів у потрібний нам Bgra8888 (premultiplied)
             var info = new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
             using var image = SKImage.FromBitmap(bmp);
@@ -88,20 +88,18 @@ public static class ImageViewer
         int h = swap ? src.Width : src.Height;
         var dst = new SKBitmap(new SKImageInfo(w, h, src.ColorType, src.AlphaType));
 
-        using (var c = new SKCanvas(dst))
+        using var c = new SKCanvas(dst);
+        switch (o)
         {
-            switch (o)
-            {
-                case 2: c.Translate(w, 0); c.Scale(-1, 1); break;             // дзеркало по горизонталі
-                case 3: c.Translate(w, h); c.Scale(-1, -1); break;            // поворот на 180°
-                case 4: c.Translate(0, h); c.Scale(1, -1); break;             // дзеркало по вертикалі
-                case 5: c.SetMatrix(Mx(0, 1, 0, 1, 0, 0)); break;         // транспонування
-                case 6: c.SetMatrix(Mx(0, -1, w, 1, 0, 0)); break;        // поворот на 90° за годинниковою
-                case 7: c.SetMatrix(Mx(0, -1, w, -1, 0, h)); break;       // транспонування навпаки
-                case 8: c.SetMatrix(Mx(0, 1, 0, -1, 0, h)); break;        // поворот на 270°
-            }
-            c.DrawBitmap(src, 0, 0);
+            case 2: c.Translate(w, 0); c.Scale(-1, 1); break;             // дзеркало по горизонталі
+            case 3: c.Translate(w, h); c.Scale(-1, -1); break;            // поворот на 180°
+            case 4: c.Translate(0, h); c.Scale(1, -1); break;             // дзеркало по вертикалі
+            case 5: c.SetMatrix(Mx(0, 1, 0, 1, 0, 0)); break;         // транспонування
+            case 6: c.SetMatrix(Mx(0, -1, w, 1, 0, 0)); break;        // поворот на 90° за годинниковою
+            case 7: c.SetMatrix(Mx(0, -1, w, -1, 0, h)); break;       // транспонування навпаки
+            case 8: c.SetMatrix(Mx(0, 1, 0, -1, 0, h)); break;        // поворот на 270°
         }
+        c.DrawBitmap(src, 0, 0);
         return dst;
     }
 
@@ -139,6 +137,7 @@ public sealed class ImageViewContent : IViewerContent, IDisposable
     bool _dragging;
     Point _last;
 
+    /// <param name="path">Шлях до файлу</param>
     /// <param name="siblings">Зображення для перемикання стрілками (порядок як у панелі).</param>
     /// <param name="displayTitle">Назва в заголовку замість шляху файлу (для файлів, розпакованих з архіву).</param>
     public ImageViewContent(string path, IReadOnlyList<string> siblings, string? displayTitle = null)
@@ -202,7 +201,7 @@ public sealed class ImageViewContent : IViewerContent, IDisposable
 
     public FrameworkElement Element => _root;
     public string InitialTitle => _displayTitle ?? _files[_index];
-    public string? LastPath => _files[_index];
+    public string LastPath => _files[_index];
     public event Action<string>? TitleChanged;
 
     public void Start() => Go(_index);

@@ -5,7 +5,7 @@ using System.Text;
 namespace TwinPane;
 
 /// <summary>
-/// ZIP як віртуальний каталог. Шлях виглядає як звичайний: C:\папка\a.zip\внутрішній\шлях.
+/// ZIP як віртуальний каталог. Шлях виглядає як звичайний: C:\тека\a.zip\внутрішній\шлях.
 /// Усередині архіву імена записів мають вигляд «dir/file.txt» (слеш, без початкового слеша).
 /// Клас не залежить від UI: довгі операції приймають OpContext (скасування, прогрес, збір помилок).
 /// Зміни (додавання, видалення, перейменування) виконуються над копією архіву, яка потім підміняє
@@ -207,7 +207,7 @@ public static class ArchiveFs
             bool wrong = false;
             for (;;)
             {
-                if (password == null) password = ArchivePasswords.Ask(_path, wrong);
+                password ??= ArchivePasswords.Ask(_path, wrong);
 
                 // пароль задається під час відкриття архіву, тож новий пароль вимагає перевідкриття
                 if (password != _openedWithPassword)
@@ -525,7 +525,7 @@ public static class ArchiveFs
 
     static string TempRoot => Path.Combine(Path.GetTempPath(), "TwinPane");
 
-    /// <summary>Розпаковує один файл у тимчасову папку (для перегляду / відкриття) і повертає шлях до нього.</summary>
+    /// <summary>Розпаковує один файл у тимчасову теку (для перегляду / відкриття) і повертає шлях до нього.</summary>
     public static string ExtractToTemp(string archive, string entry, OpContext ctx)
     {
         string root = NewStageDir();

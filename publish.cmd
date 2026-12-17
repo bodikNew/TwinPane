@@ -123,4 +123,5 @@ echo Готово:
 echo    папка: %OUT%
 echo    архів: %ZIP%
 dir /b "%OUT%"
+pause
 exit /b 0

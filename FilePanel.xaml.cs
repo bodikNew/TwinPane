@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -12,7 +13,7 @@ namespace TwinPane;
 
 public enum SortKey { Name, Ext, Modified, Size }
 
-public partial class FilePanel : UserControl
+public partial class FilePanel
 {
     public ObservableCollection<FileItem> Items { get; private set; } = new();
     public string CurrentPath { get; private set; } = "";
@@ -59,7 +60,7 @@ public partial class FilePanel : UserControl
         InitializeComponent();
         Lv.ItemsSource = Items;
         GotKeyboardFocus += (_, _) => PanelActivated?.Invoke(this);
-        Lv.AddHandler(GridViewColumnHeader.ClickEvent, new RoutedEventHandler(Header_Click));
+        Lv.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(Header_Click));
         SizeChanged += (_, _) => FitNameColumn();
         ThemeManager.FontApplied += FitNameColumn;
         Loc.Changed += OnLanguageChanged;
@@ -128,7 +129,12 @@ public partial class FilePanel : UserControl
                 foreach (var d in DriveInfo.GetDrives())
                 {
                     long free = 0;
-                    try { if (d.IsReady) free = d.AvailableFreeSpace; } catch { }
+                    try { if (d.IsReady) free = d.AvailableFreeSpace; }
+                    catch(Exception ex)
+                    {
+                        MessageBox.Show(Window.GetWindow(this) ?? throw new InvalidOperationException(), ex.Message, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+
                     list.Add(new FileItem { Name = d.Name, FullPath = d.Name, IsDir = true, IsDrive = true, Size = free });
                 }
             }
@@ -191,7 +197,7 @@ public partial class FilePanel : UserControl
         }
         catch (Exception ex)
         {
-            MessageBox.Show(Window.GetWindow(this), ex.Message, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(Window.GetWindow(this) ?? throw new InvalidOperationException(), ex.Message, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
             if (hadFocus) FocusCurrent();
             return false;
         }
@@ -207,7 +213,7 @@ public partial class FilePanel : UserControl
             // повернути підраховані розміри каталогів; за сортування за розміром порядок треба оновити
             bool anySizes = false;
             foreach (var it in list)
-                if (it.IsDir && it.IsReal && _dirSizes.TryGetValue(it.FullPath, out var size)) { it.DirSize = size; anySizes = true; }
+                if (it is { IsDir: true, IsReal: true } && _dirSizes.TryGetValue(it.FullPath, out var size)) { it.DirSize = size; anySizes = true; }
             if (anySizes && _sort == SortKey.Size)
             {
                 var up = list.Where(i => i.IsUp).ToList();
@@ -217,7 +223,7 @@ public partial class FilePanel : UserControl
         }
         else
         {
-            _dirSizes.Clear();   // інший каталог або оновлення після змін: старі розміри недостовірні
+            _dirSizes.Clear();   // інший каталог або оновлення після змін: старі розміри невірогідні
         }
 
         CurrentPath = newPath;
@@ -266,7 +272,7 @@ public partial class FilePanel : UserControl
         }
         catch (Exception ex)
         {
-            MessageBox.Show(Window.GetWindow(this), ex.Message, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(Window.GetWindow(this) ?? throw new InvalidOperationException(), ex.Message, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -348,9 +354,9 @@ public partial class FilePanel : UserControl
     /// <summary>Позначені елементи, а якщо немає — поточний.</summary>
     public List<FileItem> GetTargets()
     {
-        var marked = Items.Where(i => i.IsMarked && i.IsReal).ToList();
+        var marked = Items.Where(i => i is { IsMarked: true, IsReal: true }).ToList();
         if (marked.Count > 0) return marked;
-        return Current is { IsReal: true } c ? new List<FileItem> { c } : new List<FileItem>();
+        return Current is { IsReal: true } c ? [c] : new List<FileItem>();
     }
 
     void UpdateInfo()

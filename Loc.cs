@@ -94,7 +94,7 @@ public static class Loc
                     catch { /* поганий користувацький файл не повинен ламати запуск */ }
                 }
         }
-        catch { /* не повинен ламаєм запуск */ }
+        catch { /* не повинен ламати запуск */ }
 
         Languages = Packs
             .Select(p => new LangInfo(p.Key, p.Value.TryGetValue("meta.name", out var n) && n.Length > 0 ? n : p.Key))

@@ -10,7 +10,7 @@ using System.Windows.Threading;
 
 namespace TwinPane;
 
-public partial class MainWindow : Window
+public partial class MainWindow
 {
     FilePanel _active = null!;
     FilePanel Other => ReferenceEquals(_active, LeftPanel) ? RightPanel : LeftPanel;
@@ -50,8 +50,8 @@ public partial class MainWindow : Window
     void RestoreWindowBounds()
     {
         var s = AppSettings.Current;
-        if (s.WindowLeft is not double l || s.WindowTop is not double t ||
-            s.WindowWidth is not double w || s.WindowHeight is not double h) return;
+        if (s.WindowLeft is not { } l || s.WindowTop is not { } t ||
+            s.WindowWidth is not { } w || s.WindowHeight is not { } h) return;
         if (!double.IsFinite(l) || !double.IsFinite(t) || !double.IsFinite(w) || !double.IsFinite(h)) return;
         if (w < 400 || h < 250) return;
 
@@ -297,7 +297,12 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Error(ex.Message);
-            try { LeftPanel.Reload(); RightPanel.Reload(); } catch { }
+            try
+            {
+                LeftPanel.Reload();
+                RightPanel.Reload();
+            }
+            catch (Exception exception) { Error(exception.Message); }
             _active.FocusCurrent();
         }
     }
@@ -363,7 +368,7 @@ public partial class MainWindow : Window
         string path = c.FullPath;
         if (panel.IsArchive)
         {
-            // файл з архіву спершу розпаковується в тимчасову папку
+            // файл з архіву спершу розпаковується в тимчасову теку
             var temp = await ExtractToTempAsync(panel, c);
             if (temp == null)
             {
@@ -381,8 +386,8 @@ public partial class MainWindow : Window
             {
                 // ←/→ у переглядачі перемикають зображення поточного каталогу в порядку панелі
                 var images = panel.IsArchive
-                    ? new List<string> { path }
-                    : panel.Items.Where(i => i.IsReal && !i.IsDir && ImageViewer.IsImage(i.Ext)).Select(i => i.FullPath).ToList();
+                    ? [path]
+                    : panel.Items.Where(i => i is { IsReal: true, IsDir: false } && ImageViewer.IsImage(i.Ext)).Select(i => i.FullPath).ToList();
                 var image = new ImageViewContent(path, images, panel.IsArchive ? c.FullPath : null);
                 content = image;
                 title = image.InitialTitle;
@@ -543,13 +548,13 @@ public partial class MainWindow : Window
         };
         // диск, на якому зараз панель (для шляху всередині архіву — диск самого архіву)
         string? currentRoot = null;
-        try { currentRoot = panel.CurrentPath == "" ? null : Path.GetPathRoot(panel.CurrentPath); } catch { }
+        try { currentRoot = panel.CurrentPath == "" ? null : Path.GetPathRoot(panel.CurrentPath); } catch (Exception exception) { Error(exception.Message); }
 
         MenuItem? current = null;
         foreach (var d in DriveInfo.GetDrives())
         {
             string label = d.Name;
-            try { if (d.IsReady) label += $"  [{d.VolumeLabel}]  {d.DriveType}"; } catch { }
+            try { if (d.IsReady) label += $"  [{d.VolumeLabel}]  {d.DriveType}"; } catch (Exception exception) { Error(exception.Message); }
             var item = new MenuItem { Header = label };
             var root = d.Name;
             item.Click += (_, _) => panel.Navigate(root);
@@ -691,18 +696,18 @@ public partial class MainWindow : Window
         {
             try
             {
-                if (estimate != null) ctx.TotalBytes = estimate(cts.Token);
+                if (estimate != null) ctx.TotalBytes = estimate(ctx.Ct);
                 work(ctx);
             }
             catch (OperationCanceledException) { cancelled = true; }
-        });
+        }, cts.Token);
 
         try
         {
-            if (await Task.WhenAny(task, Task.Delay(250)) != task)
+            if (await Task.WhenAny(task, Task.Delay(250, cts.Token)) != task)
             {
                 // поки відкрито запит пароля, вікно прогресу не показуємо: воно опинилося б поверх діалогу
-                while (!task.IsCompleted && _prompting > 0) await Task.WhenAny(task, Task.Delay(100));
+                while (!task.IsCompleted && _prompting > 0) await Task.WhenAny(task, Task.Delay(100, cts.Token));
                 if (!task.IsCompleted) dlg.Show();
             }
             await task;
@@ -715,7 +720,7 @@ public partial class MainWindow : Window
 
             // замок знімаємо, коли вже відпрацюють відкладені зміни фокуса (вони йдуть із пріоритетом Input),
             // і повертаємо фокус у ту саму панель, з якої почали
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            await Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
             {
                 _lockActive = false;
                 SetActive(keepActive);
@@ -791,7 +796,7 @@ public partial class MainWindow : Window
         panel.FocusCurrent();
     }
 
-    /// <summary>Розпаковує файл з архіву в тимчасову папку (з прогресом). null — скасовано.</summary>
+    /// <summary>Розпаковує файл з архіву в тимчасову теку (з прогресом). null — скасовано.</summary>
     async Task<string?> ExtractToTempAsync(FilePanel panel, FileItem c)
     {
         string arch = panel.ArchivePath!;
@@ -849,7 +854,7 @@ public partial class MainWindow : Window
     async Task ArchiveRenameAsync(FilePanel panel, FileItem c, string name)
     {
         EnsureWritable(panel);
-        if (name.IndexOfAny(new[] { '/', '\\' }) >= 0) throw new IOException(Loc.GetStringForKey("archive.badName"));
+        if (name.IndexOfAny(['/', '\\']) >= 0) throw new IOException(Loc.GetStringForKey("archive.badName"));
         string arch = panel.ArchivePath!;
         string oldEntry = c.EntryName!;
         string newEntry = ArchiveFs.JoinInner(panel.InnerPath, name);
@@ -887,7 +892,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Копіювання / переміщення, де джерело або призначення — ZIP: розпакування на диск, додавання з диска,
-    /// або (між архівами) через тимчасову папку. При «переміщенні» джерело видаляється лише для тих елементів,
+    /// або (між архівами) через тимчасову теку. При «переміщенні» джерело видаляється лише для тих елементів,
     /// які оброблено повністю.
     /// </summary>
     async Task ArchiveCopyMoveAsync(bool move, FilePanel src, List<FileItem> items, string target)
@@ -999,7 +1004,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                // архів → архів: через тимчасову папку
+                // архів → архів: через тимчасову теку
                 string stage = ArchiveFs.NewStageDir();
                 try
                 {
