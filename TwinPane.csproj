@@ -8,11 +8,32 @@
     <RootNamespace>TwinPane</RootNamespace>
     <AssemblyName>TwinPane</AssemblyName>
   </PropertyGroup>
+
+  <PropertyGroup Label="Версія та відомості про застосунок">
+    <!-- Одне джерело версії: з неї беруться AssemblyVersion, FileVersion і ім'я архіву в publish.cmd -->
+    <Version>0.3.3</Version>
+    <Product>TwinPane</Product>
+    <AssemblyTitle>TwinPane</AssemblyTitle>
+    <Description>Двопанельний файловий менеджер у стилі Far Manager</Description>
+    <Copyright>© 2026</Copyright>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <!-- у версії для користувача не додаємо хеш коміту -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- у publish не потрапляють папки локалізованих ресурсів сторонніх пакетів -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
   <ItemGroup>
     <!-- Перегляд зображень (F3): декодування форматів. Нативні бібліотеки Windows приходять разом із пакетом -->
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
     <!-- Читання архівів 7z і RAR (ZIP обходиться вбудованими засобами .NET) -->
     <PackageReference Include="SharpCompress" Version="0.37.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Тестовий проєкт лежить у підпапці: у збірку застосунку його файли потрапляти не повинні -->
+    <Compile Remove="TwinPane.Tests\**" />
+    <EmbeddedResource Remove="TwinPane.Tests\**" />
+    <None Remove="TwinPane.Tests\**" />
+    <Page Remove="TwinPane.Tests\**" />
   </ItemGroup>
   <ItemGroup>
     <!-- Мовні пакети вшиваємо в exe: збірка лишається одним файлом -->

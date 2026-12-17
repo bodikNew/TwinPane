@@ -438,6 +438,11 @@ public partial class MainWindow : Window
             HorizontalOffset = 20,
             VerticalOffset = 20
         };
+        // диск, на якому зараз панель (для шляху всередині архіву — диск самого архіву)
+        string? currentRoot = null;
+        try { currentRoot = panel.CurrentPath == "" ? null : Path.GetPathRoot(panel.CurrentPath); } catch { }
+
+        MenuItem? current = null;
         foreach (var d in DriveInfo.GetDrives())
         {
             string label = d.Name;
@@ -445,7 +450,21 @@ public partial class MainWindow : Window
             var item = new MenuItem { Header = label };
             var root = d.Name;
             item.Click += (_, _) => panel.Navigate(root);
+
+            if (currentRoot != null && string.Equals(root, currentRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                item.IsChecked = true;                  // галочка біля поточного диска
+                item.FontWeight = FontWeights.Bold;
+                current = item;
+            }
             menu.Items.Add(item);
+        }
+
+        // при відкритті меню курсор стає на поточному диску (стрілки йдуть звідти)
+        if (current != null)
+        {
+            menu.Opened += (_, _) =>
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => current.Focus()));
         }
         menu.Closed += (_, _) => panel.FocusCurrent();
         menu.IsOpen = true;
