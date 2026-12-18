@@ -18,6 +18,7 @@ public partial class MainWindow
     public MainWindow()
     {
         InitializeComponent();
+        Title = $"TwinPane {App.Version}";   // за версією в заголовку видно, що запущено саме свіжу збірку
         RestoreWindowBounds();
         ThemeManager.ApplyFont(this);
         BuildFKeyBar();

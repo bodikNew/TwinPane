@@ -70,7 +70,7 @@ Navigation and list building run on the UI thread. Copy, move and delete are sta
 
 **AppSettings** — Language (language code, default uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (show hidden and system files, default no), ShowIcons (file icons, default yes), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (window state) and LeftPath / RightPath (the panel folders at the moment of exit), ArchiveCodePage (encoding of names in old ZIP files: 0 — auto/UTF-8, 866, 1251), SearchMask / SearchMatchCase / SearchInArchives (the last values of the search window; the "Containing text" value is not saved). Stored in `%AppData%\TwinPane\settings.json`. Read and write errors are silently ignored and the default values are applied.
 
-**ThemeInfo** — Id, TitleKey (the key of the name in the language pack) and an array of 22 colours in a fixed order.
+**ThemeInfo** — Id, TitleKey (the key of the name in the language pack) and an array of 24 colours in a fixed order.
 
 **OpContext / OpProgress** — a cancellation token, a progress report source, and counters of bytes and items; passed to FileOps, independent of the UI.
 
@@ -80,7 +80,7 @@ Navigation and list building run on the UI thread. Copy, move and delete are sta
 
 ### 5.1. Window layout
 
-Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Each panel consists of three parts: the current path line, the list (columns "Name", "Type", "Size", "Modified") and a bottom summary bar (marked items or information about the current one). The active panel is highlighted with a border.
+Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Each panel consists of three parts: the current path line, the list (columns "Name", "Type", "Size", "Modified") and a bottom summary bar (marked items or information about the current one). The active panel is highlighted with a border. The window title shows the application version (taken from `<Version>` in `TwinPane.csproj`), so it is always clear which build is running.
 
 ### 5.2. Hotkeys
 
@@ -209,6 +209,7 @@ Alt+F7 opens the modal `SearchWindow` with the fields "File mask", "Containing t
 ## 7. Colour schemes and fonts
 
 - All colours are defined as named application resources (DynamicResource), so changing the scheme updates the interface without a restart.
+- The list colours items by kind: folders (`DirFg`), executables and scripts .exe, .bat, .cmd (`ExecFg`, a contrasting green), archives zip, 7z, rar, tar, gz, tgz, bz2, xz, zst, cab and similar (`ArchiveFg`, red), hidden and system items (`HiddenFg`), marked items (`MarkFg`). The more specific colour wins: a hidden .exe is shown as hidden, a marked archive as marked, and the cursor row always uses the cursor colours. The search results use the same colours. In the Light scheme the colour of marked items is purple, so that it cannot be confused with the red of archives.
 - Built-in schemes: **Classic** (blue, like Norton Commander, the default), **Light**, **Dark** and **Like Windows** (light or dark is chosen according to the system setting).
 - The font and size are set on the main window and inherited by all elements. After a change, the panels recalculate column widths in "characters" of the chosen font.
 - The selector (cursor) is shown only in the active panel; in the inactive one the selected row is not highlighted; the active panel is additionally marked by a border.
@@ -306,7 +307,7 @@ TwinPane — графічний (не консольний) двопанельн
 
 **AppSettings** — Language (код мови, типово uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (показувати приховані та системні файли, типово ні), ShowIcons (значки файлів, типово так), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (стан вікна) та LeftPath / RightPath (каталоги панелей на момент виходу), ArchiveCodePage (кодування імен у старих ZIP: 0 — авто/UTF-8, 866, 1251), SearchMask / SearchMatchCase / SearchInArchives (останні значення вікна пошуку; текст «Містить» не зберігається). Зберігається у файлі `%AppData%\TwinPane\settings.json`. Помилки читання й запису мовчки ігноруються, застосовуються значення за замовчуванням.
 
-**ThemeInfo** — Id, TitleKey (ключ назви в мовному пакеті) та масив із 22 кольорів у фіксованому порядку.
+**ThemeInfo** — Id, TitleKey (ключ назви в мовному пакеті) та масив із 24 кольорів у фіксованому порядку.
 
 **OpContext / OpProgress** — токен скасування, джерело звітів про прогрес і лічильники байтів та елементів; передаються у FileOps, не залежать від UI.
 
@@ -316,7 +317,7 @@ TwinPane — графічний (не консольний) двопанельн
 
 ### 5.1. Розмітка вікна
 
-Дві рівні панелі зверху і смуга з десяти кнопок F1–F10 унизу. Кожна панель складається з трьох частин: рядок поточного шляху, список (колонки «Ім'я», «Тип», «Розмір», «Змінено») і нижня смуга зі зведенням (позначені елементи або відомості про поточний). Активну панель виділяє рамка.
+Дві рівні панелі зверху і смуга з десяти кнопок F1–F10 унизу. Кожна панель складається з трьох частин: рядок поточного шляху, список (колонки «Ім'я», «Тип», «Розмір», «Змінено») і нижня смуга зі зведенням (позначені елементи або відомості про поточний). Активну панель виділяє рамка. У заголовку вікна показано версію застосунку (з `<Version>` у `TwinPane.csproj`), тож завжди видно, яка збірка запущена.
 
 ### 5.2. Гарячі клавіші
 
@@ -445,6 +446,7 @@ Alt+F7 відкриває модальне вікно `SearchWindow` з поля
 ## 7. Кольорові схеми та шрифти
 
 - Усі кольори задаються як іменовані ресурси застосунку (DynamicResource), тому зміна схеми оновлює інтерфейс без перезапуску.
+- Елементи списку фарбуються за типом: каталоги (`DirFg`), програми й скрипти .exe, .bat, .cmd (`ExecFg`, контрастний зелений), архіви zip, 7z, rar, tar, gz, tgz, bz2, xz, zst, cab та подібні (`ArchiveFg`, червоний), приховані й системні (`HiddenFg`), позначені (`MarkFg`). Перемагає конкретніший колір: прихований .exe показується як прихований, позначений архів — як позначений, а рядок із курсором завжди має кольори курсора. Результати пошуку фарбуються так само. У світлій схемі колір позначених — фіолетовий, щоб його не плутали з червоним кольором архівів.
 - Вбудовані схеми: **Classic** (синя, як у NortonCommander, типова), **Світла**, **Темна** та **Як у Windows** (вибір світлої чи темної за системним параметром).
 - Шрифт і розмір задаються на головному вікні й успадковуються всіма елементами. Після зміни панелі перераховують ширину колонок у «символах» вибраного шрифта.
 - Селектор (курсор) показується лише в активній панелі, у неактивній вибраний рядок не підсвічується; активну панель додатково виділяє рамка.

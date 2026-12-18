@@ -17,6 +17,25 @@ public class FileItem : INotifyPropertyChanged
     /// <summary>Ім'я запису всередині ZIP (через '/'); null для елементів файлової системи.</summary>
     public string? EntryName { get; init; }
 
+    static readonly HashSet<string> ExecutableExts = new(StringComparer.OrdinalIgnoreCase) { "exe", "bat", "cmd" };
+
+    static readonly HashSet<string> ArchiveExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "cab", "arj", "lzh", "lzma", "z"
+    };
+
+    /// <summary>Розширення (без крапки) програм і скриптів, які в списку виділяються кольором ExecFg.</summary>
+    public static bool IsExecutableExt(string ext) => ExecutableExts.Contains(ext);
+
+    /// <summary>Розширення (без крапки) архівів, які в списку виділяються кольором ArchiveFg.</summary>
+    public static bool IsArchiveExt(string ext) => ArchiveExts.Contains(ext);
+
+    /// <summary>Файл .exe, .bat або .cmd.</summary>
+    public bool IsExecutable => !IsDir && IsExecutableExt(Ext);
+
+    /// <summary>Файл-архів (zip, 7z, rar, tar, gz тощо); панель відкриває як каталог лише zip, 7z і rar.</summary>
+    public bool IsArchive => !IsDir && IsArchiveExt(Ext);
+
     /// <summary>Не ".." і не диск — тобто з елементом можна щось робити.</summary>
     public bool IsReal => !IsUp && !IsDrive;
 

@@ -89,6 +89,14 @@ public sealed record SearchHit(string FullPath, string Name, string ParentPath, 
 {
     public string SizeText => (IsDir ? Loc.GetStringForKey("list.dir") : Size.ToString("N0")).PadLeft(14);
     public string DateText => Modified.ToString("dd.MM.yy HH:mm");
+
+    string Ext => Path.GetExtension(Name).TrimStart('.');
+
+    /// <summary>Файл .exe, .bat або .cmd (колір ExecFg, як у панелях).</summary>
+    public bool IsExecutable => !IsDir && FileItem.IsExecutableExt(Ext);
+
+    /// <summary>Файл-архів (колір ArchiveFg, як у панелях).</summary>
+    public bool IsArchive => !IsDir && FileItem.IsArchiveExt(Ext);
 }
 
 /// <summary>Підсумок пошуку: переглянуто каталогів і файлів, знайдено елементів, пропущено недоступних.</summary>

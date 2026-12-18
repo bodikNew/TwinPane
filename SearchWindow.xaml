@@ -41,6 +41,12 @@
         <DataTrigger Binding="{Binding IsDir}" Value="True">
           <Setter Property="Foreground" Value="{DynamicResource DirFg}"/>
         </DataTrigger>
+        <DataTrigger Binding="{Binding IsExecutable}" Value="True">
+          <Setter Property="Foreground" Value="{DynamicResource ExecFg}"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding IsArchive}" Value="True">
+          <Setter Property="Foreground" Value="{DynamicResource ArchiveFg}"/>
+        </DataTrigger>
         <Trigger Property="IsSelected" Value="True">
           <Setter Property="Background" Value="{DynamicResource CurBg}"/>
           <Setter Property="Foreground" Value="{DynamicResource CurFg}"/>

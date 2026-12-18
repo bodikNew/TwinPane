@@ -88,6 +88,8 @@ public static class ThemeManager
         "InfoFg",    // текст нижньої смуги панелі
         "ItemFg",    // звичайні файли
         "DirFg",     // каталоги
+        "ExecFg",    // програми й скрипти: .exe, .bat, .cmd
+        "ArchiveFg", // архіви
         "HiddenFg",  // приховані / системні
         "MarkFg",    // позначені
         "CurBg",     // курсор: фон
@@ -102,7 +104,7 @@ public static class ThemeManager
 
     static readonly ThemeInfo Classic = new("Classic", "theme.classic", [
         "#000080", "#000060", "#FFFFFF", "#FFFF00", "#00FFFF",
-        "#55FFFF", "#FFFFFF", "#5588AA", "#FFFF00",
+        "#55FFFF", "#FFFFFF", "#55FF55", "#FF5555", "#5588AA", "#FFFF00",
         "#00AAAA", "#000000", "#800000",
         "#FFFFFF", "#4682B4",
         "#000000", "#D3D3D3", "#00FFFF", "#000000",
@@ -112,8 +114,8 @@ public static class ThemeManager
 
     static readonly ThemeInfo Light = new("Light", "theme.light", [
         "#F1F1F1", "#E6E9EE", "#1A1A1A", "#444444", "#333333",
-        "#1A1A1A", "#0B3D91", "#8A8A8A", "#B00020",
-        "#CCE4FF", "#000000", "#B00020",
+        "#1A1A1A", "#0B3D91", "#0A7A1F", "#C62828", "#8A8A8A", "#8E24AA",
+        "#CCE4FF", "#000000", "#8E24AA",
         "#0078D4", "#C8CCD2",
         "#F3F3F3", "#555555", "#DDE3EA", "#111111",
         "#FFFFFF", "#111111",
@@ -122,7 +124,7 @@ public static class ThemeManager
 
     static readonly ThemeInfo Dark = new("Dark", "theme.dark", [
         "#1E1E1E", "#2D2D30", "#E0E0E0", "#9CDCFE", "#BBBBBB",
-        "#D4D4D4", "#7CC7FF", "#7A7A7A", "#FFD166",
+        "#D4D4D4", "#7CC7FF", "#4EE06E", "#FF6B6B", "#7A7A7A", "#FFD166",
         "#094771", "#FFFFFF", "#FFD166",
         "#3794FF", "#3C3C3C",
         "#252526", "#AAAAAA", "#3C3C3C", "#E0E0E0",

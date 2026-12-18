@@ -13,6 +13,9 @@ rem  Перед збіркою запускаються тести; щоб їх 
 rem  Результат: publish\TwinPane-^<версія^>-^<режим^>-^<архітектура^>.zip
 rem  Версія береться з ^<Version^> у TwinPane.csproj.
 rem
+rem  Збірка завжди повна (--no-incremental): MSBuild порівнює дати файлів, і вихідники з датою
+rem  старішою за попередню збірку (наприклад, розпаковані з архіву) інакше не перекомпілювалися б.
+rem
 rem  Усі параметри публікації передаються прямо в dotnet publish: так вони точно
 rem  застосовуються (властивості з .pubxml підхоплюються надто пізно, і
 rem  SelfContained у них ігнорується).
@@ -64,7 +67,7 @@ if "%SKIP_TESTS%"=="1" (
     echo [1/3] Тести пропущено ^(SKIP_TESTS=1^)
 ) else (
     echo [1/3] Тести...
-    dotnet test TwinPane.Tests -c Release --nologo -v q
+    dotnet build TwinPane.Tests -c Release --no-incremental --nologo -v q && dotnet test TwinPane.Tests -c Release --no-build --nologo -v q
     if errorlevel 1 (
         echo.
         echo Тести не пройшли: збірку скасовано.
@@ -75,7 +78,7 @@ if "%SKIP_TESTS%"=="1" (
 rem --- публікація ---
 echo [2/3] Публікація... ^(для full при першому запуску завантажуються пакети середовища, потрібен інтернет^)
 if exist "%OUT%" rmdir /s /q "%OUT%"
-dotnet publish TwinPane.csproj %PUBLISH_ARGS% -o "%OUT%" --nologo -v q
+dotnet clean && dotnet publish TwinPane.csproj %PUBLISH_ARGS% -o "%OUT%"  --nologo -v q
 if errorlevel 1 (
     echo.
     echo Публікація завершилась помилкою.
