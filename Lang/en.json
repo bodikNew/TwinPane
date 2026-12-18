@@ -37,7 +37,6 @@
   "copy.prompt": "Copy {0} to:",
   "move.prompt": "Move {0} to:",
   "copy.needDir": "Open a directory (not the drive list) in the other panel.",
-  "overwrite.text": "Some items already exist at the destination.\n\nYes — overwrite\nNo — skip existing\nCancel — abort the operation",
   "op.copy": "Copying",
   "op.move": "Moving",
   "op.delete": "Deleting",
@@ -164,5 +163,10 @@
   "help.d.settings.theme": "Next colour scheme",
   "help.d.settings.font": "Change the font size",
   "help.d.settings.help": "This help",
-  "help.d.settings.quit": "Exit"
+  "help.d.settings.quit": "Exit",
+  "overwrite.file": "File «{0}» already exists in:\n{1}\n\nOverwrite it?",
+  "overwrite.dir": "Folder «{0}» already exists in:\n{1}\n\nMerge into it, overwriting files that have the same names?",
+  "overwrite.yes": "Overwrite",
+  "overwrite.all": "Overwrite all",
+  "overwrite.skip": "Skip"
 }

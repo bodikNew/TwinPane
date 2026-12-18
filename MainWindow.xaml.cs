@@ -639,21 +639,21 @@ public partial class MainWindow
         }
         catch (Exception ex) { Error(ex.Message); src.FocusCurrent(); return; }
 
-        bool overwrite = false;
-        bool conflicts = jobs.Any(j =>
+        // про кожен елемент, що вже є в призначенні, питаємо окремо (або «Перезаписати все»);
+        // решта ніщо не перезаписує, тож усі, хто лишився в jobs, обробляються з перезаписом
+        string caption = Loc.GetStringForKey(move ? "op.move" : "op.copy");
+        var exists = jobs.Select(j =>
             !string.Equals(Path.GetFullPath(j.From), Path.GetFullPath(j.To), StringComparison.OrdinalIgnoreCase) &&
-            (File.Exists(j.To) || Directory.Exists(j.To)));
-        if (conflicts)
-        {
-            var r = MessageBox.Show(this,
-                Loc.GetStringForKey("overwrite.text"),
-                Loc.GetStringForKey(move ? "op.move" : "op.copy"), MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (r == MessageBoxResult.Cancel) { src.FocusCurrent(); return; }
-            overwrite = r == MessageBoxResult.Yes;
-        }
+            (File.Exists(j.To) || Directory.Exists(j.To))).ToList();
+        var skip = ConflictResolver.Resolve(exists, (i, number, total) =>
+            Dialogs.AskOverwrite(this, total > 1 ? $"{caption} ({number}/{total})" : caption,
+                Path.GetFileName(jobs[i].To), Path.GetDirectoryName(jobs[i].To) ?? "",
+                Directory.Exists(jobs[i].From), offerAll: number < total));
+        if (skip == null) { src.FocusCurrent(); return; }
+        jobs = jobs.Where((_, i) => !skip[i]).ToList();
+        if (jobs.Count == 0) { src.FocusCurrent(); return; }
 
         var errors = new List<string>();
-        string caption = Loc.GetStringForKey(move ? "op.move" : "op.copy");
         bool cancelled = await RunOperationAsync(caption, isBytes: true, errors: errors,
             estimate: ct => FileOps.EstimateBytes(jobs, move, ct),
             work: ctx =>
@@ -666,7 +666,7 @@ public partial class MainWindow
                     ctx.ItemIndex = i + 1;
                     ctx.CurrentName = Path.GetFileName(job.From);
                     ctx.Report(force: true);
-                    try { FileOps.Transfer(job.From, job.To, move, overwrite, ctx); }
+                    try { FileOps.Transfer(job.From, job.To, move, overwrite: true, ctx); }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex) { errors.Add($"{Path.GetFileName(job.From)}: {ex.Message}"); }
                 }
@@ -952,17 +952,34 @@ public partial class MainWindow
 
         if (jobs.Count == 0) { src.FocusCurrent(); return; }
 
-        bool overwrite = false;
-        bool conflicts = jobs.Any(j => toArchive
-            ? ArchiveFs.EntryExists(tArch, j.Dest)
-            : (File.Exists(j.Dest) || Directory.Exists(j.Dest)));
-        if (conflicts)
+        // про кожен елемент, що вже є в призначенні, питаємо окремо (або «Перезаписати все»);
+        // усі, хто лишився в jobs, або не мають конфлікту, або їх дозволено перезаписати
+        string caption = Loc.GetStringForKey(move ? "op.move" : "op.copy");
+        var existing = toArchive ? ArchiveFs.FindExisting(tArch, jobs.Select(j => j.Dest)) : null;
+        var exists = jobs.Select(j => existing != null
+            ? existing.Contains(j.Dest)
+            : File.Exists(j.Dest) || Directory.Exists(j.Dest)).ToList();
+        var skip = ConflictResolver.Resolve(exists, (i, number, total) =>
         {
-            var r = MessageBox.Show(this, Loc.GetStringForKey("overwrite.text"),
-                Loc.GetStringForKey(move ? "op.move" : "op.copy"), MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            if (r == MessageBoxResult.Cancel) { src.FocusCurrent(); return; }
-            overwrite = r == MessageBoxResult.Yes;
-        }
+            string dest = jobs[i].Dest;
+            string name, folder;
+            if (toArchive)
+            {
+                int slash = dest.LastIndexOf('/');
+                name = ArchiveFs.LastSegment(dest);
+                folder = ArchiveFs.Combine(tArch, slash < 0 ? "" : dest[..slash]);
+            }
+            else
+            {
+                name = Path.GetFileName(dest);
+                folder = Path.GetDirectoryName(dest) ?? "";
+            }
+            return Dialogs.AskOverwrite(this, total > 1 ? $"{caption} ({number}/{total})" : caption,
+                name, folder, jobs[i].Item.IsDir, offerAll: number < total);
+        });
+        if (skip == null) { src.FocusCurrent(); return; }
+        jobs = jobs.Where((_, i) => !skip[i]).ToList();
+        if (jobs.Count == 0) { src.FocusCurrent(); return; }
 
         var errors = new List<string>();
 
@@ -995,14 +1012,14 @@ public partial class MainWindow
             {
                 // архів → диск
                 var extractJobs = jobs.Select(j => (j.Item.EntryName!, j.Item.IsDir, j.Dest)).ToList();
-                var done = ArchiveFs.Extract(sArch!, extractJobs, overwrite, ctx, errors);
+                var done = ArchiveFs.Extract(sArch!, extractJobs, true, ctx, errors);
                 if (move) DeleteDone(done, ctx);
             }
             else if (!srcIsArchive)
             {
                 // диск → архів
                 var addJobs = jobs.Select(j => (j.Item.FullPath, j.Dest)).ToList();
-                var done = ArchiveFs.AddFiles(tArch, addJobs, overwrite, ctx, errors);
+                var done = ArchiveFs.AddFiles(tArch, addJobs, true, ctx, errors);
                 if (move)
                 {
                     for (int i = 0; i < jobs.Count; i++)
@@ -1025,7 +1042,7 @@ public partial class MainWindow
 
                     var idx = Enumerable.Range(0, jobs.Count).Where(i => extracted[i]).ToList();
                     var addJobs = idx.Select(i => (extractJobs[i].Item3, jobs[i].Dest)).ToList();
-                    var added = ArchiveFs.AddFiles(tArch, addJobs, overwrite, ctx, errors);
+                    var added = ArchiveFs.AddFiles(tArch, addJobs, true, ctx, errors);
 
                     if (move)
                     {
@@ -1038,7 +1055,6 @@ public partial class MainWindow
             }
         }
 
-        string caption = Loc.GetStringForKey(move ? "op.move" : "op.copy");
         bool cancelled = await RunOperationAsync(caption, isBytes: true, errors: errors, estimate: Estimate, work: Work);
 
         if (cancelled) errors.Insert(0, Loc.GetStringForKey("op.cancelledCopy"));

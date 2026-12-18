@@ -403,6 +403,17 @@ public class FileSearchTests : IDisposable
     }
 
     [Fact]
+    public void ArchiveFindExisting_RecognisesFilesFoldersAndImpliedFolders()
+    {
+        var zip = _t.Zip("a.zip", ("docs/a.txt", "x"), ("docs/sub/b.txt", "y"), ("top.txt", "z"));
+
+        var found = ArchiveFs.FindExisting(zip, new[] { "TOP.TXT", "docs", "docs/sub", "docs/a.txt", "docs/new.txt", "other" });
+
+        Assert.Equal(new[] { "docs", "docs/a.txt", "docs/sub", "TOP.TXT" },
+                     found.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray());
+    }
+
+    [Fact]
     public void NoPrompt_MakesPasswordRequestACancellation()
     {
         ArchivePasswords.NoPrompt = true;

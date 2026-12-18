@@ -45,6 +45,69 @@ public static class Dialogs
         return win.ShowDialog() == true ? tb.Text.Trim() : null;
     }
 
+    /// <summary>
+    /// Запит про елемент, що вже існує в призначенні: перезаписати, перезаписати все (кнопка є, лише якщо конфліктів
+    /// більше одного), пропустити або скасувати операцію. Закриття вікна й Esc — це «Скасувати».
+    /// </summary>
+    public static OverwriteAnswer AskOverwrite(Window owner, string title, string name, string folder, bool isDir, bool offerAll)
+    {
+        var answer = OverwriteAnswer.Cancel;
+        Window win = null!;
+
+        Button MakeButton(string key, OverwriteAnswer value, bool isDefault = false, bool isCancel = false)
+        {
+            var b = new Button
+            {
+                Content = Loc.GetStringForKey(key),
+                MinWidth = 90,
+                Padding = new Thickness(12, 3, 12, 3),
+                Margin = new Thickness(8, 0, 0, 0),
+                IsDefault = isDefault,
+                IsCancel = isCancel
+            };
+            b.Click += (_, _) =>
+            {
+                answer = value;
+                win.Close();
+            };
+            return b;
+        }
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        buttons.Children.Add(MakeButton("overwrite.yes", OverwriteAnswer.Overwrite, isDefault: true));
+        if (offerAll) buttons.Children.Add(MakeButton("overwrite.all", OverwriteAnswer.OverwriteAll));
+        buttons.Children.Add(MakeButton("overwrite.skip", OverwriteAnswer.Skip));
+        buttons.Children.Add(MakeButton("common.cancel", OverwriteAnswer.Cancel, isCancel: true));
+
+        var root = new StackPanel
+        {
+            Margin = new Thickness(14),
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = Loc.GetStringForKey(isDir ? "overwrite.dir" : "overwrite.file", name, folder),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 14)
+                },
+                buttons
+            }
+        };
+        win = new Window
+        {
+            Title = title,
+            Content = root,
+            Owner = owner,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent = SizeToContent.Height,
+            Width = 600,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false
+        };
+        win.ShowDialog();
+        return answer;
+    }
+
     /// <summary>Запит пароля до архіву. null — користувач скасував.</summary>
     public static string? AskArchivePassword(Window? owner, string archive, bool wrong)
     {

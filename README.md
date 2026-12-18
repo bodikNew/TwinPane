@@ -136,7 +136,7 @@ An additional language is added by placing a file in `%AppData%\TwinPane\Lang\` 
 
 1. The targets are the marked items, or the current one if nothing is marked.
 2. The user enters the destination. For a single item, if the path is not an existing folder, it is treated as a new name (a copy under a different name, or a rename). Otherwise it is the destination folder.
-3. If the destination already contains items, one prompt is shown for the whole operation: overwrite, skip existing, or cancel.
+3. For every item that already exists at the destination, a separate prompt is shown: overwrite, skip, or cancel the whole operation. The "Overwrite all" button (offered while more duplicates remain) stops further prompts and overwrites the rest. The prompts come before the operation starts, so nothing is copied until every duplicate has been decided; skipped items stay where they were. For a folder, "overwrite" means merging into the existing one, replacing files with the same names, and "skip" leaves that folder untouched.
 4. The operation runs in the background for each item separately, and folders are copied file by file: an error on one file does not abort the rest, and all errors are collected into a list and shown at the end. If something in a folder was not copied, the source folder is not deleted during a move.
 5. If the operation takes longer than 0.25 s, a progress window is shown (bytes and "item i of n"); Esc or "Cancel" stops it between 1 MB blocks. A move within the same drive is not included in the volume estimate, because it is a rename.
 6. A file is copied to a temporary \*.twinpane-tmp and replaces the target only on success, so cancellation or a failure does not damage an existing file. Folders with the ReparsePoint attribute are skipped during copying.
@@ -372,7 +372,7 @@ TwinPane — графічний (не консольний) двопанельн
 
 1. Цілі беруться з позначених елементів, а якщо їх немає — з поточного.
 2. Користувач вводить призначення. Для одного елемента, якщо шлях не є існуючим каталогом, він трактується як нове ім'я (копія з іншою назвою або перейменування). Інакше це каталог призначення.
-3. Якщо у призначенні вже є елементи, показується один запит на всю операцію: перезаписати, пропустити існуючі або скасувати.
+3. Про кожен елемент, що вже є у призначенні, питається окремо: перезаписати, пропустити або скасувати всю операцію. Кнопка «Перезаписати все» (є, поки лишаються ще дублікати) знімає подальші запити й перезаписує решту. Запити йдуть до початку операції, тож нічого не копіюється, доки про всі дублікати не вирішено; пропущені елементи лишаються на місці. Для каталогу «перезаписати» означає злити його з наявним із заміною файлів з однаковими іменами, а «пропустити» — не чіпати цей каталог.
 4. Операція виконується у фоні для кожного елемента окремо, а каталоги копіюються файл за файлом: помилка одного файлу не обриває решту, усі помилки збираються в список і показуються наприкінці. Якщо в каталозі щось не скопійовано, при переміщенні вихідний каталог не видаляється.
 5. Якщо операція триває довше 0,25 с, показується вікно прогресу (байти та «елемент i з n»); Esc або «Скасувати» зупиняє її між блоками по 1 МБ. Переміщення в межах одного диска в оцінку обсягу не входить, бо це перейменування.
 6. Файл копіюється в тимчасовий \*.twinpane-tmp і підміняє ціль лише після успіху, тож скасування чи збій не псують наявний файл. Каталоги з атрибутом ReparsePoint під час копіювання пропускаються.

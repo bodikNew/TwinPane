@@ -347,6 +347,30 @@ public static class ArchiveFs
         return reader.Items.Any(e => Eq(e.Name, entry) || e.Name.StartsWith(entry + "/", OIC));
     }
 
+    /// <summary>
+    /// Які з entries уже є в архіві (як файл, каталог або як частина шляху якогось запису). Архів відкривається один раз,
+    /// тож це дешевше, ніж викликати EntryExists для кожного елемента.
+    /// </summary>
+    public static HashSet<string> FindExisting(string archive, IEnumerable<string> entries)
+    {
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var reader = new ArchiveReader(archive))
+        {
+            foreach (var e in reader.Items)
+            {
+                if (e.Name.Length == 0) continue;
+                known.Add(e.Name);
+                int slash = -1;
+                while ((slash = e.Name.IndexOf('/', slash + 1)) >= 0) known.Add(e.Name[..slash]);   // проміжні каталоги
+            }
+        }
+
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in entries)
+            if (known.Contains(entry)) result.Add(entry);
+        return result;
+    }
+
     /// <summary>Запис архіву для пошуку: Name — повний шлях запису через «/», без крайніх слешів.</summary>
     public readonly record struct EntryInfo(string Name, bool IsDir, long Size, DateTime Time);
 
