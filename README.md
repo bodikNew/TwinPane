@@ -1,3 +1,229 @@
+# TwinPane
+
+**English** | [Українська](#українська-версія)
+
+# English version
+
+## 1. Purpose and context
+
+TwinPane is a graphical (not console) dual-pane file manager for Windows 10/11 that follows the workflow of classic Norton Commander-style file managers: keyboard-driven control, two panels, function keys, fast navigation and bulk operations. The project is written in C# (WPF, .NET 8) and uses as few third-party libraries as possible: just two NuGet packages, SkiaSharp (image viewing) and SharpCompress (reading 7z and RAR archives).
+
+The main idea: give users the speed and predictability of keyboard control, together with the advantages of a GUI: DPI scaling, arbitrary fonts, colour schemes and native Unicode.
+
+<img width="1186" height="713" alt="screenshot" src="https://github.com/user-attachments/assets/7a2e5b9f-34f0-41e5-9f61-6568bb7daa9b" />
+
+<img width="1186" height="713" alt="screenshot" src="https://github.com/user-attachments/assets/c7b3ebe4-b5cf-42b8-888d-681848589ce7" />
+
+
+## 2. Goals
+
+**Goals**
+
+- Full keyboard control with hotkeys close to those of classic file managers such as Norton Commander or Far Manager.
+- A minimum of third-party dependencies.
+- Predictable behaviour of file operations and clear error messages.
+- Customisable appearance: colour scheme, font, size.
+- A small codebase that is easy to read and extend.
+
+
+## 3. Architecture
+
+The application is small, so a simple "window → panels → helper classes" scheme is used, without MVVM frameworks. The file operation logic is separated from the UI.
+
+### 3.1. Components
+
+| Component | File | Responsibility |
+| --- | --- | --- |
+| App | App.xaml(.cs) | Startup, encoding registration, loading of settings and colours before the window is created |
+| MainWindow | MainWindow.xaml(.cs) | Two panels, the F-key bar, global hotkeys, orchestration of operations |
+| FilePanel | FilePanel.xaml(.cs) | A single panel: list, navigation, sorting, marking, quick search |
+| FileItem | FileItem.cs | List item model with change notification for the mark state |
+| FileOps | FileOps.cs | Copy, move and delete with progress and cancellation (OpContext; no UI dependency) |
+| Dialogs | Dialogs.cs | Input dialog, password prompt, options dialog |
+| ArchiveFs | ArchiveFs.cs | Archives as virtual folders: path parsing, listing, extraction (ZIP, 7z, RAR), adding, deleting, renaming (ZIP only); System.IO.Compression and SharpCompress, no UI dependencies |
+| IconCache | IconCache.cs | File icons from the Windows shell (SHGetFileInfo) with a cache |
+| ViewerLayer | ViewerLayer.cs | The viewer layer on top of the panels (F3) and the `IViewerContent` interface |
+| TextViewContent | TextViewContent.cs | Layer content: text (UTF-8, UTF-16, cp1251) and hex dump |
+| ImageViewer | ImageViewer.cs | Image viewing: SkiaSharp decoding (`ImageViewer`) and layer content with zoom, panning and switching between neighbouring files (`ImageViewContent`) |
+| Settings | Settings.cs | AppSettings (JSON) and ThemeManager (themes, fonts) |
+| ProgressDialog | ProgressDialog.cs | Progress window with a "Cancel" button; closing the window or pressing Esc cancels the operation |
+| Loc | Loc.cs, Lang/\*.json | Loading of language packs, string lookup (Loc.T), language switching, the Loc.Changed event |
+
+### 3.2. Dependencies between components
+
+- MainWindow knows about FilePanel, FileOps, Dialogs and Settings.
+- FilePanel knows about FileItem and ThemeManager (only the font change event).
+- FileOps does not depend on any UI type, which makes it easy to test.
+- Panels notify the window about receiving focus with the PanelActivated event; this is how the window knows which panel is active.
+- Loc does not depend on UI types; all components take their texts from it, and MainWindow and FilePanel subscribe to the Loc.Changed event.
+
+### 3.3. Threads
+
+Navigation and list building run on the UI thread. Copy, move and delete are started through Task.Run with a CancellationToken. While an operation is running, input to the main window is blocked (keys, mouse clicks and the mouse wheel are ignored), but the window itself is not disabled: a disabled window would repaint the panels in "inactive" colours. If the operation takes longer than 0.25 s, a ProgressDialog opens; it receives reports through Progress\<OpProgress> (no more often than once every 50 ms). After completion or cancellation the panels are re-read.
+
+## 4. Data models
+
+**FileItem** — Name, Ext, FullPath, IsDir, IsUp (the ".." entry), IsDrive, IsHidden, Size, Modified and IsMarked. Only IsMarked changes at runtime, so it is the only property with INotifyPropertyChanged. The IsReal property (neither ".." nor a drive) separates the items that operations are allowed on.
+
+**AppSettings** — Language (language code, default uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (show hidden and system files, default no), ShowIcons (file icons, default yes), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (window state) and LeftPath / RightPath (the panel folders at the moment of exit), ArchiveCodePage (encoding of names in old ZIP files: 0 — auto/UTF-8, 866, 1251). Stored in `%AppData%\TwinPane\settings.json`. Read and write errors are silently ignored and the default values are applied.
+
+**ThemeInfo** — Id, TitleKey (the key of the name in the language pack) and an array of 22 colours in a fixed order.
+
+**OpContext / OpProgress** — a cancellation token, a progress report source, and counters of bytes and items; passed to FileOps, independent of the UI.
+
+**Language pack** — a flat JSON dictionary "key → string"; the language code equals the file name (uk, en), and the language name is stored in the meta.name key.
+
+## 5. Interface and interaction
+
+### 5.1. Window layout
+
+Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Each panel consists of three parts: the current path line, the list (columns "Name", "Type", "Size", "Modified") and a bottom summary bar (marked items or information about the current one). The active panel is highlighted with a border.
+
+### 5.2. Hotkeys
+
+| Key | Action |
+| --- | --- |
+| Tab | Switch panel |
+| Enter / Backspace / Ctrl+↑ | Open / go one level up |
+| ← / → | Cursor to the very top / very bottom of the panel list |
+| Insert, Num+, Num−, Num\* | Mark, mark all, unmark, invert |
+| Shift+↑ / Shift+↓ | Mark or unmark the current item and move one row up / down |
+| Typing letters | Quick search by name (resets after ≈1.2 s) |
+| F3 / F4 / Shift+F4 | View (text, hex, image) / edit in Notepad / new file |
+| In the image viewer: ← / →, PageUp / PageDown, Home / End | Previous / next image in the folder, first / last |
+| In the image viewer: wheel, + / −, 0, 1, double click | Zoom, fit to window, 100 %, toggle "fit / 100 %" |
+| F5 / F6 / Shift+F6 | Copy / move / rename |
+| F7 | New folder |
+| F8, Del / Shift+F8, Shift+Del | To the Recycle Bin / permanently |
+| F9 | Options (language, scheme, font, size, hidden files) |
+| F10 | Exit |
+| Alt+F1, Alt+F2 | Choose a drive for the left / right panel |
+| Ctrl+F3…F6 | Sort: name, type, date, size (pressing again reverses the direction) |
+| Ctrl+G, Ctrl+U, Ctrl+R, Ctrl+\\ | Go to path, swap panels, refresh, drive root |
+| Ctrl+T, Ctrl+Num+ / Ctrl+Num− | Next scheme, font size |
+| Ctrl+H | Show / hide hidden and system files |
+| Enter on .zip / .7z / .rar | Open the archive as a folder (in ZIP, F3, F5, F6, F7, F8, Shift+F4 and Shift+F6 work; in 7z and RAR only F3 and F5) |
+| Shift+Enter | Open the current folder in Explorer |
+| Esc (in the progress window) | Cancel the current operation |
+| Esc, F3, F10 (in the viewer) | Close the viewer layer and return to the panels |
+
+Keys are handled in the window's PreviewKeyDown, so global commands take priority while navigation inside the list stays in the panel. Combinations with Alt and F10 arrive as Key.System, so the code normalises them through SystemKey.
+
+### 5.3. Interface languages
+
+All texts live in JSON packs "key → string" (`Lang/uk.json`, `Lang/en.json`) embedded in the exe. The language is chosen in the options (F9); it is applied without a restart, and "Cancel" restores the previous one. The default language is Ukrainian.
+
+An additional language is added by placing a file in `%AppData%\TwinPane\Lang\` (the file name is the language code, for example `de.json`). A file with the code of an existing language overrides only the keys it contains. If a key is missing in the current language, the English text is used, and if that is missing too, the key itself.
+
+<img width="506" height="318" alt="screenshot" src="https://github.com/user-attachments/assets/4f8512e7-8f96-4f21-b39d-7fb350d1a653" />
+
+
+## 6. Key flows
+
+### 6.1. Navigation
+
+1. The panel receives a path (an empty string means the drive list).
+2. The items of the folder are enumerated; inaccessible ones are skipped.
+3. The list is sorted: ".." first, then folders, then files by the chosen key.
+4. The collection is replaced as a whole (marks are kept if the path is the same); the cursor is placed on the required name (for example, on the folder we just left) or on the first item.
+5. If the path has disappeared (deleted externally), the panel climbs up to the nearest existing parent folder.
+
+### 6.2. Copy and move
+
+1. The targets are the marked items, or the current one if nothing is marked.
+2. The user enters the destination. For a single item, if the path is not an existing folder, it is treated as a new name (a copy under a different name, or a rename). Otherwise it is the destination folder.
+3. If the destination already contains items, one prompt is shown for the whole operation: overwrite, skip existing, or cancel.
+4. The operation runs in the background for each item separately, and folders are copied file by file: an error on one file does not abort the rest, and all errors are collected into a list and shown at the end. If something in a folder was not copied, the source folder is not deleted during a move.
+5. If the operation takes longer than 0.25 s, a progress window is shown (bytes and "item i of n"); Esc or "Cancel" stops it between 1 MB blocks. A move within the same drive is not included in the volume estimate, because it is a rename.
+6. A file is copied to a temporary \*.twinpane-tmp and replaces the target only on success, so cancellation or a failure does not damage an existing file. Folders with the ReparsePoint attribute are skipped during copying.
+7. A folder cannot be copied or moved into itself. Moving a folder within one drive is done by renaming, between drives by copying followed by deletion. If some files were skipped during a move, the source folder is not deleted.
+8. A change of only the letter case of a name is performed through a temporary name.
+
+### 6.3. Deletion
+
+Regular deletion sends items to the Recycle Bin through Microsoft.VisualBasic.FileIO (a built-in part of .NET, not a third-party package). Permanent deletion clears the read-only attribute and deletes items without the Recycle Bin; folders are deleted file by file, errors on individual files are collected, and the rest continues to be deleted. Symbolic links and junctions are deleted as links, without entering them. A confirmation is shown before any deletion. After deletion the cursor returns to the same position in the list. The progress window allows cancelling the deletion between items; what has already been deleted is not restored.
+
+### 6.4. File viewing and the viewer layer
+
+F3 on a file opens the **viewer layer** (`ViewerLayer`): a control in `MainWindow` that lies on top of both panels over their full area. The F-key bar stays visible, with only "Close" on F3 and F10 remaining on it. The layer content is an implementation of `IViewerContent`: `TextViewContent` (text and hex) or `ImageViewContent` (images). The layer title shows the file path (for an image, of the current one).
+
+- **Keys.** Esc, F3 and F10 close the layer; the other keys are handled by the content (←/→, +/−, 0, 1 for images; for text, scrolling and copying are done by the `TextBox` itself). While the layer is open, keys do not reach the panels: `Window_PreviewKeyDown` first hands them to the layer and returns, and clicking the F-key bar only works for "close". Alt+F4 closes the application.
+- **Focus.** The panels do not lose "activity" when the layer opens: the same panel stays active, and focus returns to it after the layer closes. For a file from an archive, the layer is shown after extraction to a temporary folder, and the title shows the virtual path.
+- **Asynchrony.** Opening the layer is `await OpenViewerAsync(...)`: the method completes after the layer is closed and returns the last viewed image (the panel cursor moves to it).
+- **Why a layer and not a window.** There are no window-ordering problems (a password dialog under the progress window) and no focus jumps between windows, no extra button on the taskbar, and the viewer resizes with the window and uses the same fonts and colours. The cost: the viewer cannot be moved to another monitor and several cannot be opened at once.
+
+For text, no more than 4 MB is read. The encoding is determined as follows: a UTF-16 BOM; otherwise the presence of null bytes in the first 8 KB (then a hex dump of the first 64 KB); otherwise strict UTF-8 with a fallback to windows-1251.
+<img width="1186" height="713" alt="screenshot" src="https://github.com/user-attachments/assets/b9c5384a-f023-48e9-826a-1778e3cdfc25" />
+
+
+### 6.5. Image viewing
+
+F3 on a file with the extension png, jpg, jpeg, jpe, jfif, gif, bmp, webp, ico or wbmp opens the image viewer in the layer instead of the text one. The file is read completely and decoded by SkiaSharp on a background thread, so the interface is not blocked; the result is converted to a frozen BitmapSource. The EXIF orientation of photos is taken into account. For an animated GIF the first frame is shown.
+
+By default the image is fitted to the window (without enlarging beyond 100 %). The zoom is changed with the mouse wheel around the cursor and with the +/− keys, and panning is done by dragging. The ←/→ keys switch between the images of the current folder in panel order, and after closing, the panel cursor is placed on the last viewed one. A file with an unknown or damaged format produces a message inside the layer.
+
+<img width="1466" height="911" alt="screenshot" src="https://github.com/user-attachments/assets/407666d8-e967-41ef-8c33-8ad1182e8a0b" />
+
+
+### 6.6. Session persistence
+
+When the window is closed (F10, Alt+F4, the close button, Windows session end), the window size and position (for a maximised window, its normal bounds and the "maximised" flag) and the folders of both panels are written to `settings.json`. An empty path means the panel was showing the drive list.
+
+On startup the window returns to the saved place, but only if it still falls sufficiently on screen (a monitor may have been disconnected); otherwise the default size applies. For each panel the saved folder is used, or, if it no longer exists, the nearest existing parent; without saved data the panel opens the home folder. Network paths (UNC and mapped drives) are not restored: checking an unavailable resource could hang startup, so the panel opens the home folder.
+
+### 6.7. ZIP as a virtual folder
+
+The path to the contents of an archive looks like a regular one: `C:\folder\a.zip\inner\path`. Path parsing (`ArchiveFs.TrySplit`) looks among its components for a file with the .zip extension; thanks to this, the same navigation, Backspace, Ctrl+G, path persistence and "swap panels" work. Folders in the archive are derived from entry names, so even folders without an entry of their own are shown. For each archive item, `FileItem` stores `EntryName` (the entry name with `/`).
+
+- **Viewing and opening.** F3 and Enter on a file extract it to `%TEMP%\TwinPane` (with progress and cancellation) and show it in the viewer or open it with the default program. The temporary folder is cleaned at startup and exit. Editing (F4) inside an archive is forbidden: the changes would not return to the archive.
+- **Extraction (F5/F6 from an archive to disk).** Entry names are checked for escaping the destination folder (protection against `..\`). Files are written through a temporary file. When moving out of an archive, only fully processed items are deleted.
+- **Adding (F5/F6 from disk to an archive).** Folders are added recursively; links and junctions are skipped. By specifying the path to an existing .zip in the prompt, files can be added to it even from a panel that shows a regular folder. Between archives (or within one) copying goes through a temporary folder.
+- **Deleting, renaming, F7, Shift+F4.** Deleting from an archive is irreversible (there is no Recycle Bin) and requires confirmation. Renaming a folder changes the names of all its entries. F7 creates a folder entry, Shift+F4 an empty file.
+- **Safety of changes.** Any change is performed on a copy of the archive (`*.twinpane-tmp` next to it), which replaces the original only on success, so cancellation or a failure does not damage the archive.
+- **Name encoding.** New entries are written in UTF-8. For old archives without the UTF-8 flag (cp866, cp1251) the name encoding can be chosen in the options; the chosen encoding applies to the whole archive, so for modern UTF-8 archives it should be left at "Auto".
+- **7z and RAR (read-only).** Opened the same way as ZIP, through SharpCompress: navigation, F3, Enter on a file and copying (F5) to the neighbouring panel work. Moving, adding, deleting, renaming and creating in such archives are forbidden and produce a "read-only" message. The name encoding from the options also applies to RAR (7z stores names in Unicode). Files from "solid" 7z and RAR archives are extracted slowly: to get one file, the whole block up to it has to be unpacked (7-Zip works the same way). So that this does not look like a hang, when extracting from such archives the progress is counted by the volume of the archive itself that has been read (`OpContext.SourceProgress`, `ProgressFileStream`), and cancellation works even in the middle of a long extraction, because every read of the archive checks the cancellation token. Several files from a solid archive are extracted one by one, and each reads the block from the beginning.
+- **Encrypted archives.** A ZIP with encrypted entries is opened through SharpCompress (regular ZIPs with the built-in tools). File names in ZIP are not encrypted, so the list is visible immediately; in 7z and RAR with encrypted names the password is needed already when entering the archive. The password is requested not by an exception but by calling `ArchivePasswords.Provider`: `ArchiveFs` itself asks for the password where it is needed (when opening the archive or when reading the first encrypted entry), and the operation continues without a restart. The Provider is registered by `MainWindow`; from a background thread it shows the dialog through `Dispatcher.Invoke`, and the dialog's owner is the active window (including the progress window). While the password dialog is open, the progress window is not shown (it would pop up over the dialog), and if it is already visible, it becomes the dialog's owner. Declining in the dialog is an `OperationCanceledException`, i.e. an ordinary cancellation of the operation. The password is stored only in memory for the duration of the session, separately for each archive. A wrong password is detected by a trial read of the start of an entry (the `DecryptionGuardStream` stream); the prompt is then repeated with a corresponding message. If a decryption error occurs later, the password is forgotten and the user sees an ordinary read error with a hint. Encrypted ZIPs are not modified: rewriting through .NET could corrupt the encrypted entries.
+- **ZIP limitations.** Encrypted ZIPs can only be read; the contents of an added file are held in memory by .NET until the write completes (files over 2 GB cannot be added); the whole archive is copied for changes.
+
+### 6.8. Folder size and file icons
+
+- **Folder size.** F3 on a folder calculates its size including subfolders (`FileOps.MeasureDirectory`; for a folder in an archive, `ArchiveFs.MeasureDirectory`). The calculation runs in the background with a progress window that shows intermediate totals, and it can be cancelled. Links and junctions are not traversed, and inaccessible items are skipped and shown on a separate line. The result (size, number of files and subfolders) is shown in the window and stays in the "Size" column in place of `<DIR>`. The panel remembers the calculated sizes while it is refreshed in the same folder (changing sorting, Ctrl+R), and when moving to another folder or after copying, moving or deleting they are reset. Sorting by size takes the calculated folder sizes into account.
+- **File icons.** The icon for the "Name" column is taken from the Windows shell (`SHGetFileInfo`) and cached (`IconCache`). An icon by extension is obtained without touching the file, so it does not slow things down even on network drives; custom icons are read from disk only for .exe, .lnk, .ico, .scr, .cur (not for files inside archives). For drives, the standard shell icons by drive type are used (fixed, removable, network, optical), and for folders and the ".." entry, the folder icon. The icon size equals the panel font size. Turning icons off in the options removes the icons and the column reserved for them.
+
+## 7. Colour schemes and fonts
+
+- All colours are defined as named application resources (DynamicResource), so changing the scheme updates the interface without a restart.
+- Built-in schemes: **Classic** (blue, like Norton Commander, the default), **Light**, **Dark** and **Like Windows** (light or dark is chosen according to the system setting).
+- The font and size are set on the main window and inherited by all elements. After a change, the panels recalculate column widths in "characters" of the chosen font.
+- The selector (cursor) is shown only in the active panel; in the inactive one the selected row is not highlighted; the active panel is additionally marked by a border.
+- The size column is aligned with spaces, so by default the list contains only monospaced fonts (determined by comparing the widths of the letters "i" and "W").
+- Scroll bars have their own template that takes colours from the scheme.
+- The options dialog applies changes immediately; "Cancel" restores the previous values, "OK" saves.
+
+## 8. Error handling and security
+
+- Inaccessible folders and files produce a message rather than a crash; the panel stays where it was.
+- Errors of file operations are accumulated and shown together (no more than ten lines).
+- Unexpected exceptions in background commands and on the UI thread are caught and shown in a message instead of terminating the application.
+- Deletion is reversible by default (Recycle Bin); irreversible deletion requires a separate combination (Shift) and confirmation.
+- Files are opened through the Windows shell (ShellExecute), so the behaviour matches Explorer.
+- The application does not require administrator rights and makes no network requests.
+- Archive passwords are stored only in memory for the duration of the session and are not written to disk (including settings.json).
+
+## 9. Performance
+
+- The list uses ListView virtualisation, so large folders do not create thousands of visual elements.
+- A folder is read synchronously on the UI thread. For very large folders and network drives this can cause short "freezes". %%(TODO: Switch to asynchronous reading with gradual list population)%%
+- Copying goes file by file in 1 MB chunks, with a cancellation check between chunks.
+
+
+---
+
+
+# Українська версія
+
+[English](#english-version) | **Українська**
+
 ## 1. Мета і контекст
 
 TwinPane — графічний (не консольний) двопанельний файловий менеджер для Windows 10/11, який повторює робочий процес класичних файлменеджерів NortonCommander: керування з клавіатури, дві панелі, функціональні клавіші, швидка навігація та масові операції. Проект написаний на C# (WPF, .NET 8) і використовує мінімум сторонніх бібліотек: два NuGet-пакети: SkiaSharp (перегляд зображень) і SharpCompress (читання архівів 7z і RAR).
