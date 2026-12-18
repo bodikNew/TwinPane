@@ -42,6 +42,9 @@ The application is small, so a simple "window → panels → helper classes" sch
 | Dialogs | Dialogs.cs | Input dialog, password prompt, options dialog |
 | ArchiveFs | ArchiveFs.cs | Archives as virtual folders: path parsing, listing, extraction (ZIP, 7z, RAR), adding, deleting, renaming (ZIP only); System.IO.Compression and SharpCompress, no UI dependencies |
 | IconCache | IconCache.cs | File icons from the Windows shell (SHGetFileInfo) with a cache |
+| FileSearch | FileSearch.cs | File search: masks (`FileMask`), walking folders and archives, text search; no UI dependency |
+| SearchWindow | SearchWindow.xaml(.cs) | The Alt+F7 window: search fields, results list filled during the search, go to the result |
+| HelpWindow | HelpWindow.cs | The F1 help: sections with "keys — description" rows, in the colours of the current scheme |
 | ViewerLayer | ViewerLayer.cs | The viewer layer on top of the panels (F3) and the `IViewerContent` interface |
 | TextViewContent | TextViewContent.cs | Layer content: text (UTF-8, UTF-16, cp1251) and hex dump |
 | ImageViewer | ImageViewer.cs | Image viewing: SkiaSharp decoding (`ImageViewer`) and layer content with zoom, panning and switching between neighbouring files (`ImageViewContent`) |
@@ -59,13 +62,13 @@ The application is small, so a simple "window → panels → helper classes" sch
 
 ### 3.3. Threads
 
-Navigation and list building run on the UI thread. Copy, move and delete are started through Task.Run with a CancellationToken. While an operation is running, input to the main window is blocked (keys, mouse clicks and the mouse wheel are ignored), but the window itself is not disabled: a disabled window would repaint the panels in "inactive" colours. If the operation takes longer than 0.25 s, a ProgressDialog opens; it receives reports through Progress\<OpProgress> (no more often than once every 50 ms). After completion or cancellation the panels are re-read.
+Navigation and list building run on the UI thread. Copy, move and delete are started through Task.Run with a CancellationToken. While an operation is running, input to the main window is blocked (keys, mouse clicks and the mouse wheel are ignored), but the window itself is not disabled: a disabled window would repaint the panels in "inactive" colours. If the operation takes longer than 0.25 s, a ProgressDialog opens; it receives reports through Progress\<OpProgress> (no more often than once every 50 ms). After completion or cancellation the panels are re-read. The file search (Alt+F7) works differently: it has its own window and its own background task (see 6.9).
 
 ## 4. Data models
 
 **FileItem** — Name, Ext, FullPath, IsDir, IsUp (the ".." entry), IsDrive, IsHidden, Size, Modified and IsMarked. Only IsMarked changes at runtime, so it is the only property with INotifyPropertyChanged. The IsReal property (neither ".." nor a drive) separates the items that operations are allowed on.
 
-**AppSettings** — Language (language code, default uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (show hidden and system files, default no), ShowIcons (file icons, default yes), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (window state) and LeftPath / RightPath (the panel folders at the moment of exit), ArchiveCodePage (encoding of names in old ZIP files: 0 — auto/UTF-8, 866, 1251). Stored in `%AppData%\TwinPane\settings.json`. Read and write errors are silently ignored and the default values are applied.
+**AppSettings** — Language (language code, default uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (show hidden and system files, default no), ShowIcons (file icons, default yes), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (window state) and LeftPath / RightPath (the panel folders at the moment of exit), ArchiveCodePage (encoding of names in old ZIP files: 0 — auto/UTF-8, 866, 1251), SearchMask / SearchMatchCase / SearchInArchives (the last values of the search window; the "Containing text" value is not saved). Stored in `%AppData%\TwinPane\settings.json`. Read and write errors are silently ignored and the default values are applied.
 
 **ThemeInfo** — Id, TitleKey (the key of the name in the language pack) and an array of 22 colours in a fixed order.
 
@@ -98,6 +101,7 @@ Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Eac
 | F9 | Options (language, scheme, font, size, hidden files) |
 | F10 | Exit |
 | Alt+F1, Alt+F2 | Choose a drive for the left / right panel |
+| Alt+F7 | Find files (masks, text inside, archives) |
 | Ctrl+F3…F6 | Sort: name, type, date, size (pressing again reverses the direction) |
 | Ctrl+G, Ctrl+U, Ctrl+R, Ctrl+\\ | Go to path, swap panels, refresh, drive root |
 | Ctrl+T, Ctrl+Num+ / Ctrl+Num− | Next scheme, font size |
@@ -190,6 +194,18 @@ The path to the contents of an archive looks like a regular one: `C:\folder\a.zi
 - **Folder size.** F3 on a folder calculates its size including subfolders (`FileOps.MeasureDirectory`; for a folder in an archive, `ArchiveFs.MeasureDirectory`). The calculation runs in the background with a progress window that shows intermediate totals, and it can be cancelled. Links and junctions are not traversed, and inaccessible items are skipped and shown on a separate line. The result (size, number of files and subfolders) is shown in the window and stays in the "Size" column in place of `<DIR>`. The panel remembers the calculated sizes while it is refreshed in the same folder (changing sorting, Ctrl+R), and when moving to another folder or after copying, moving or deleting they are reset. Sorting by size takes the calculated folder sizes into account.
 - **File icons.** The icon for the "Name" column is taken from the Windows shell (`SHGetFileInfo`) and cached (`IconCache`). An icon by extension is obtained without touching the file, so it does not slow things down even on network drives; custom icons are read from disk only for .exe, .lnk, .ico, .scr, .cur (not for files inside archives). For drives, the standard shell icons by drive type are used (fixed, removable, network, optical), and for folders and the ".." entry, the folder icon. The icon size equals the panel font size. Turning icons off in the options removes the icons and the column reserved for them.
 
+### 6.9. File search
+
+Alt+F7 opens the modal `SearchWindow` with the fields "File mask", "Containing text" and "Search in", the options "Match case" and "Look inside archives (names only)", and a results list that fills while the search is running. The search starts from the folder of the active panel (which may also be a folder inside an archive); if the panel shows the drive list, the field is empty, and an empty field means "all fixed drives". All the logic lives in `FileSearch.cs` and does not depend on the UI.
+
+- **Masks** (`FileMask`). As in Far: `*` — any number of characters, `?` — exactly one; several masks are separated by a comma or semicolon; everything after `|` is an exclusion (`*.cs,*.xaml|*.g.cs`). An empty mask and `*.*` match all names, even those without a dot. Case is ignored and the mask is checked against the name only. Folders are matched by the mask too, so `doc*` finds both files and folders.
+- **Text.** If "Containing text" is filled in, only files that contain it are returned (folders are not). The encoding is chosen per file: UTF-16 by BOM; null bytes in the first 8 KB mean a binary file, which is skipped (UTF-16 without a BOM counts as binary too); otherwise UTF-8, and for text with non-ASCII letters windows-1251 as well. A file is read in blocks of 64K characters that overlap at the joint, so a word on a block boundary is not lost, cancellation works even inside a large file, and files opened by other programs can be read.
+- **Archives.** With "Look inside archives" the mask is checked against the names of entries in ZIP, 7z and RAR (including folders that exist only as part of an entry path). The contents of entries are not searched, so the option has no effect together with text, and the checkbox is disabled. The search never shows a password prompt: an archive with encrypted names and an unknown password is skipped and counted (`ArchivePasswords.NoPrompt` turns the request into a cancellation); a password already entered in this session is used.
+- **Traversal.** Iterative (no recursion), folders in alphabetical order. Links and junctions (ReparsePoint) are not entered. Hidden and system items are skipped unless showing them is turned on (Ctrl+H, options). Inaccessible folders and files are skipped and counted, and the count is shown in the status line.
+- **Threads and results.** The search runs in `Task.Run`; hits go into a `ConcurrentQueue`, and a timer (≈120 ms) moves them into the list on the UI thread, so thousands of hits do not freeze the window. The status line shows which folder is being scanned. Esc (or the "Stop" button) stops the search, a second Esc closes the window; closing the window during a search cancels it.
+- **Go to.** Enter, a double click or "Go to" closes the window, and the active panel navigates to the folder of the found item (including inside an archive) and puts the cursor on it.
+- **Persistence.** The mask and both options are stored in `settings.json` (`SearchMask`, `SearchMatchCase`, `SearchInArchives`). The "Containing text" value lives only until the application exits.
+
 ## 7. Colour schemes and fonts
 
 - All colours are defined as named application resources (DynamicResource), so changing the scheme updates the interface without a restart.
@@ -262,6 +278,9 @@ TwinPane — графічний (не консольний) двопанельн
 | Dialogs | Dialogs.cs | Діалог введення, запит пароля, діалог опцій |
 | ArchiveFs | ArchiveFs.cs | Архіви як віртуальні каталоги: розбір шляху, список, розпакування (ZIP, 7z, RAR), додавання, видалення, перейменування (лише ZIP); System.IO.Compression і SharpCompress, без залежностей від UI |
 | IconCache | IconCache.cs | Значки файлів із оболонки Windows (SHGetFileInfo) з кешем |
+| FileSearch | FileSearch.cs | Пошук файлів: маски (`FileMask`), обхід каталогів і архівів, пошук тексту; без залежності від UI |
+| SearchWindow | SearchWindow.xaml(.cs) | Вікно Alt+F7: поля пошуку, список результатів, що наповнюється під час пошуку, перехід до знайденого |
+| HelpWindow | HelpWindow.cs | Довідка (F1): розділи з рядками «клавіші — опис» у кольорах поточної схеми |
 | ViewerLayer | ViewerLayer.cs | Шар переглядача поверх панелей (F3) та інтерфейс `IViewerContent` |
 | TextViewContent | TextViewContent.cs | Вміст шару: текст (UTF-8, UTF-16, cp1251) і hex-дамп |
 | ImageViewer | ImageViewer.cs | Перегляд зображень: декодування SkiaSharp (`ImageViewer`) і вміст шару з масштабом, зсувом і перемиканням сусідніх файлів (`ImageViewContent`) |
@@ -279,13 +298,13 @@ TwinPane — графічний (не консольний) двопанельн
 
 ### 3.3. Потоки
 
-Навігація та побудова списку виконуються в UI-потоці. Копіювання, переміщення та видалення запускаються через Task.Run із CancellationToken. На час виконання ввід у головному вікні блокується (клавіші, клік і колесо миші ігноруються), але саме вікно не вимикається: вимкнене вікно перефарбовувало б панелі в «неактивні» кольори; якщо операція триває довше 0,25 с, відкривається ProgressDialog, який отримує звіти через Progress\<OpProgress> (не частіше ніж раз на 50 мс). Після завершення або скасування панелі перечитуються.
+Навігація та побудова списку виконуються в UI-потоці. Копіювання, переміщення та видалення запускаються через Task.Run із CancellationToken. На час виконання ввід у головному вікні блокується (клавіші, клік і колесо миші ігноруються), але саме вікно не вимикається: вимкнене вікно перефарбовувало б панелі в «неактивні» кольори; якщо операція триває довше 0,25 с, відкривається ProgressDialog, який отримує звіти через Progress\<OpProgress> (не частіше ніж раз на 50 мс). Після завершення або скасування панелі перечитуються. Пошук файлів (Alt+F7) працює інакше: у нього власне вікно й власне фонове завдання (див. 6.9).
 
 ## 4. Моделі даних
 
 **FileItem** — Name, Ext, FullPath, IsDir, IsUp (запис «..»), IsDrive, IsHidden, Size, Modified та IsMarked. Тільки IsMarked змінюється під час роботи, тому лише вона має INotifyPropertyChanged. Властивість IsReal (не «..» і не диск) відділяє елементи, з якими дозволено операції.
 
-**AppSettings** — Language (код мови, типово uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (показувати приховані та системні файли, типово ні), ShowIcons (значки файлів, типово так), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (стан вікна) та LeftPath / RightPath (каталоги панелей на момент виходу), ArchiveCodePage (кодування імен у старих ZIP: 0 — авто/UTF-8, 866, 1251). Зберігається у файлі `%AppData%\TwinPane\settings.json`. Помилки читання й запису мовчки ігноруються, застосовуються значення за замовчуванням.
+**AppSettings** — Language (код мови, типово uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (показувати приховані та системні файли, типово ні), ShowIcons (значки файлів, типово так), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (стан вікна) та LeftPath / RightPath (каталоги панелей на момент виходу), ArchiveCodePage (кодування імен у старих ZIP: 0 — авто/UTF-8, 866, 1251), SearchMask / SearchMatchCase / SearchInArchives (останні значення вікна пошуку; текст «Містить» не зберігається). Зберігається у файлі `%AppData%\TwinPane\settings.json`. Помилки читання й запису мовчки ігноруються, застосовуються значення за замовчуванням.
 
 **ThemeInfo** — Id, TitleKey (ключ назви в мовному пакеті) та масив із 22 кольорів у фіксованому порядку.
 
@@ -318,6 +337,7 @@ TwinPane — графічний (не консольний) двопанельн
 | F9 | Опції (мова, схема, шрифт, розмір, приховані файли) |
 | F10 | Вихід |
 | Alt+F1, Alt+F2 | Вибір диска для лівої / правої панелі |
+| Alt+F7 | Пошук файлів (маски, текст усередині, архіви) |
 | Ctrl+F3…F6 | Сортування: ім'я, тип, дата, розмір (повторне натискання змінює напрямок) |
 | Ctrl+G, Ctrl+U, Ctrl+R, Ctrl+\\ | Перейти за шляхом, поміняти панелі місцями, оновити, корінь диска |
 | Ctrl+T, Ctrl+Num+ / Ctrl+Num− | Наступна схема, розмір шрифта |
@@ -409,6 +429,18 @@ F3 на файлі з розширенням png, jpg, jpeg, jpe, jfif, gif, bmp
 
 - **Розмір каталогу.** F3 на каталозі рахує його розмір разом із підкаталогами (`FileOps.MeasureDirectory`; для каталогу в архіві — `ArchiveFs.MeasureDirectory`). Розрахунок йде у фоні з вікном прогресу, у якому видно проміжні підсумки, і його можна скасувати. Посилання й junction не обходяться, недоступні елементи пропускаються й показуються окремим рядком. Результат (розмір, кількість файлів і підкаталогів) показується у вікні й лишається в колонці «Розмір» замість `<DIR>`. Панель запам'ятовує підраховані розміри, поки вона оновлюється в тому самому каталозі (зміна сортування, Ctrl+R), а при переході в інший каталог чи після копіювання, переміщення або видалення вони скидаються. Сортування за розміром враховує підраховані розміри каталогів.
 - **Значки файлів.** Значок для колонки «Ім'я» береться з оболонки Windows (`SHGetFileInfo`) й кешується (`IconCache`). Значок за розширенням отримується без звернення до файлу, тому не гальмує навіть на мережевих дисках; власні значки читаються з диска лише для .exe, .lnk, .ico, .scr, .cur (не для файлів усередині архівів). Для дисків використовуються стандартні значки оболонки за типом диска (фіксований, змінний, мережевий, оптичний), для каталогів і запису «..» — значок папки. Розмір значка дорівнює розміру шрифта панелі. Вимкнення в опціях прибирає значки й колонку під них.
+
+### 6.9. Пошук файлів
+
+Alt+F7 відкриває модальне вікно `SearchWindow` з полями «Маска файлів», «Містить текст» і «Шукати в», прапорцями «З урахуванням регістру» та «Шукати в архівах (лише за іменами)» і списком результатів, що наповнюється під час пошуку. Пошук починається з каталогу активної панелі (це може бути й каталог усередині архіву); якщо панель показує список дисків, поле порожнє, а порожнє поле означає «усі фіксовані диски». Уся логіка лежить у `FileSearch.cs` і не залежить від UI.
+
+- **Маски** (`FileMask`). Як у Far: `*` — будь-яка кількість символів, `?` — один; кілька масок розділяються комою або крапкою з комою; усе після `|` — винятки (`*.cs,*.xaml|*.g.cs`). Порожня маска та `*.*` збігаються з усіма іменами, навіть без крапки. Регістр не враховується, маска перевіряється лише для імені. За маскою перевіряються й каталоги, тож `doc*` знайде і файли, і каталоги.
+- **Текст.** Якщо поле «Містить текст» заповнено, повертаються лише файли з таким текстом (каталоги — ні). Кодування визначається для кожного файлу: UTF-16 за BOM; нульові байти в перших 8 КБ означають двійковий файл, і він пропускається (UTF-16 без BOM теж вважається двійковим); інакше UTF-8, а для тексту з не-ASCII літерами додатково windows-1251. Файл читається блоками по 64 К символів із перекриттям на стику, тому слово на межі блоків не губиться, скасування діє навіть усередині великого файлу, а файли, відкриті іншими програмами, читаються без помилок.
+- **Архіви.** З прапорцем «Шукати в архівах» маска перевіряється для імен записів у ZIP, 7z і RAR (зокрема для каталогів, які існують лише як частина шляху запису). Вміст записів не переглядається, тому разом із текстом прапорець не діє, і поле вимикається. Пошук ніколи не показує запит пароля: архів із зашифрованими іменами й невідомим паролем пропускається й рахується (`ArchivePasswords.NoPrompt` робить запит скасуванням); пароль, уже введений у цьому сеансі, використовується.
+- **Обхід.** Ітеративний (без рекурсії), каталоги йдуть за алфавітом. Посилання й junction (ReparsePoint) не обходяться. Приховані та системні елементи пропускаються, якщо не ввімкнено їх показ (Ctrl+H, опції). Недоступні каталоги й файли пропускаються й рахуються, кількість показує рядок стану.
+- **Потоки й результати.** Пошук іде в `Task.Run`; знахідки потрапляють у `ConcurrentQueue`, а таймер (≈120 мс) переносить їх у список в UI-потоці, тож тисячі знахідок не підвішують вікно. Рядок стану показує, який каталог переглядається. Esc (або кнопка «Зупинити») зупиняє пошук, повторний Esc закриває вікно; закриття вікна під час пошуку скасовує його.
+- **Перехід.** Enter, подвійний клік або «Перейти» закривають вікно, а активна панель переходить у каталог знайденого елемента (у тому числі всередині архіву) і ставить на нього курсор.
+- **Збереження.** Маска й обидва прапорці зберігаються в `settings.json` (`SearchMask`, `SearchMatchCase`, `SearchInArchives`). Текст «Містить» живе лише до виходу із застосунку.
 
 ## 7. Кольорові схеми та шрифти
 

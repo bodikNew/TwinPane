@@ -23,6 +23,11 @@ public class AppSettings
     /// <summary>Кодова сторінка імен у ZIP без прапорця UTF-8 (старі архіви): 0 — авто, 866, 1251.</summary>
     public int ArchiveCodePage { get; set; }
 
+    // Останні значення діалогу пошуку (Alt+F7); текст «Містить» не зберігається.
+    public string SearchMask { get; set; } = "*";
+    public bool SearchMatchCase { get; set; }
+    public bool SearchInArchives { get; set; }
+
     // Стан вікна (у device-independent одиницях WPF). null — ще ні разу не зберігалось.
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }

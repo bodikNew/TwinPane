@@ -347,6 +347,26 @@ public static class ArchiveFs
         return reader.Items.Any(e => Eq(e.Name, entry) || e.Name.StartsWith(entry + "/", OIC));
     }
 
+    /// <summary>Запис архіву для пошуку: Name — повний шлях запису через «/», без крайніх слешів.</summary>
+    public readonly record struct EntryInfo(string Name, bool IsDir, long Size, DateTime Time);
+
+    /// <summary>
+    /// Усі записи архіву (без сортування й без доданих каталогів, які згадані лише в шляхах записів).
+    /// Призначено для фонового пошуку, тому запит пароля тут не показується: архів, якому потрібен невідомий пароль,
+    /// завершує читання як скасоване (OperationCanceledException), а викликач його пропускає.
+    /// </summary>
+    public static List<EntryInfo> Enumerate(string archive)
+    {
+        bool previous = ArchivePasswords.NoPrompt;
+        ArchivePasswords.NoPrompt = true;
+        try
+        {
+            using var reader = new ArchiveReader(archive);
+            return reader.Items.Select(i => new EntryInfo(i.Name, i.IsDir, i.Size, i.Time)).ToList();
+        }
+        finally { ArchivePasswords.NoPrompt = previous; }
+    }
+
     /// <summary>Розмір каталогу всередині архіву (розпакований) і кількість файлів та підкаталогів у ньому.</summary>
     public static DirStats MeasureDirectory(string archive, string entry, CancellationToken ct)
     {
@@ -775,6 +795,13 @@ public static class ArchivePasswords
     /// </summary>
     public static Func<string, bool, string?>? Provider { get; set; }
 
+    /// <summary>
+    /// Потокове (для кожного потоку окреме) значення: true забороняє показувати запит пароля, і Ask відразу
+    /// завершується як скасування. Потрібне для фонового пошуку, який не має відкривати діалоги.
+    /// </summary>
+    [ThreadStatic]
+    public static bool NoPrompt;
+
     public static string? Get(string archive)
     {
         lock (Map) return Map.TryGetValue(archive, out var p) ? p : null;
@@ -796,6 +823,7 @@ public static class ArchivePasswords
     /// </summary>
     public static string Ask(string archive, bool wrong)
     {
+        if (NoPrompt) throw new OperationCanceledException();
         var provider = Provider;
         if (provider == null)
             throw new IOException(Loc.GetStringForKey(wrong ? "archive.passwordWrong" : "archive.passwordRequired",

@@ -229,6 +229,7 @@ public partial class MainWindow
             case Key.F6 when ctrl: _active.SetSort(SortKey.Size); break;
 
             case Key.F7 when none: RunFKey(7); break;
+            case Key.F7 when alt: FindFiles(); break;
 
             case Key.F8 when none:
             case Key.Delete when none: RunFKey(8); break;
@@ -348,7 +349,7 @@ public partial class MainWindow
         AppSettings.Save();
     }
 
-    void ShowHelp() => MessageBox.Show(this, Loc.GetStringForKey("help.text"), Loc.GetStringForKey("help.title"));
+    void ShowHelp() => HelpWindow.Open(this);
 
     /// <summary>F3: на каталозі — розмір, на файлі — шар переглядача (текст, hex або зображення).</summary>
     async Task ViewCurrentAsync()
@@ -526,6 +527,17 @@ public partial class MainWindow
             if (ArchiveFs.PathExists(p)) _active.Navigate(p);
             else Error(Loc.GetStringForKey("panel.dirNotFound", p));
         }
+        _active.FocusCurrent();
+    }
+
+    /// <summary>
+    /// Alt+F7: вікно пошуку файлів. Початок пошуку — каталог активної панелі (у списку дисків — усі фіксовані диски).
+    /// Вибраний результат відкривається в активній панелі: вона переходить у його каталог і ставить курсор на нього.
+    /// </summary>
+    void FindFiles()
+    {
+        var hit = SearchWindow.Open(this, _active.CurrentPath);
+        if (hit != null) _active.Navigate(hit.ParentPath, hit.Name);
         _active.FocusCurrent();
     }
 
