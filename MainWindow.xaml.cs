@@ -13,6 +13,14 @@ namespace TwinPane;
 public partial class MainWindow
 {
     FilePanel _active = null!;
+
+    // команда на F-клавішу (з модифікатором або без) разом із підписом для рядка F-клавіш
+    sealed record FKeyCommand(string LabelKey, Action Run);
+
+    const ModifierKeys BarModifiers = ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Shift;
+    readonly Dictionary<(ModifierKeys Mods, int N), FKeyCommand> _fkeys;
+    ModifierKeys _fkeyMods = ModifierKeys.None;   // для якого стану Ctrl/Alt/Shift зараз показано рядок F-клавіш
+
     FilePanel Other => ReferenceEquals(_active, LeftPanel) ? RightPanel : LeftPanel;
 
     public MainWindow()
@@ -21,8 +29,12 @@ public partial class MainWindow
         Title = $"TwinPane {App.Version}";   // за версією в заголовку видно, що запущено саме свіжу збірку
         RestoreWindowBounds();
         ThemeManager.ApplyFont(this);
+        _fkeys = CreateFKeyCommands();
         BuildFKeyBar();
         Loc.Changed += BuildFKeyBar;
+        PreviewKeyUp += (_, _) => UpdateFKeyBar();
+        Activated += (_, _) => UpdateFKeyBar();
+        Deactivated += (_, _) => ResetFKeyBar();   // клавішу відпустили в іншому вікні — ми цього не бачили
 
         LeftPanel.PanelActivated += SetActive;
         RightPanel.PanelActivated += SetActive;
@@ -168,7 +180,7 @@ public partial class MainWindow
             num.SetResourceReference(TextElement.ForegroundProperty, "FKeyNumFg");
             string label = _viewerMode
                 ? (n is 3 or 10 ? Loc.GetStringForKey("fkey.viewerClose") : "")
-                : Loc.GetStringForKey("fkey." + n);
+                : _fkeys.TryGetValue((_fkeyMods, n), out var command) ? Loc.GetStringForKey(command.LabelKey) : "";
             var lbl = new Run(label.PadRight(8));
             lbl.SetResourceReference(TextElement.ForegroundProperty, "FKeyLblFg");
             lbl.SetResourceReference(TextElement.BackgroundProperty, "FKeyLblBg");
@@ -176,15 +188,73 @@ public partial class MainWindow
             tb.Inlines.Add(lbl);
             var b = new Border { Child = tb, Cursor = Cursors.Hand, Padding = new Thickness(1, 0, 1, 0) };
             b.SetResourceReference(Border.BackgroundProperty, "FKeyBarBg");
-            b.MouseLeftButtonUp += (_, _) => RunFKey(n);
+            b.MouseLeftButtonUp += (_, _) => RunFKeyFromBar(n);
             FKeyBar.Children.Add(b);
         }
+    }
+
+    /// <summary>
+    /// Усі комбінації «F-клавіша + Ctrl/Alt/Shift». Це єдине джерело правди: за таблицею працюють і клавіші, і клік по
+    /// рядку F-клавіш, і з неї береться підпис, який показується, поки утримується модифікатор. Комбінації, яких тут
+    /// немає, нічого не роблять, а їхні клітинки на рядку порожні.
+    /// </summary>
+    Dictionary<(ModifierKeys, int), FKeyCommand> CreateFKeyCommands()
+    {
+        var d = new Dictionary<(ModifierKeys, int), FKeyCommand>();
+        void Add(ModifierKeys mods, int n, string labelKey, Action run) => d[(mods, n)] = new FKeyCommand(labelKey, run);
+
+        // без модифікаторів: звичайний рядок F1–F10
+        for (int i = 1; i <= 10; i++)
+        {
+            int n = i;
+            Add(ModifierKeys.None, n, "fkey." + n, () => RunFKey(n));
+        }
+
+        Add(ModifierKeys.Shift, 4, "fkey.shift.4", NewFile);
+        Add(ModifierKeys.Shift, 6, "fkey.shift.6", Rename);
+        Add(ModifierKeys.Shift, 8, "fkey.shift.8", () => RunSafe(() => DeleteAsync(true)));
+
+        Add(ModifierKeys.Control, 3, "fkey.ctrl.3", () => _active.SetSort(SortKey.Name));
+        Add(ModifierKeys.Control, 4, "fkey.ctrl.4", () => _active.SetSort(SortKey.Ext));
+        Add(ModifierKeys.Control, 5, "fkey.ctrl.5", () => _active.SetSort(SortKey.Modified));
+        Add(ModifierKeys.Control, 6, "fkey.ctrl.6", () => _active.SetSort(SortKey.Size));
+
+        Add(ModifierKeys.Alt, 1, "fkey.alt.1", () => PickDrive(LeftPanel));
+        Add(ModifierKeys.Alt, 2, "fkey.alt.2", () => PickDrive(RightPanel));
+        Add(ModifierKeys.Alt, 7, "fkey.alt.7", FindFiles);
+        return d;
+    }
+
+    /// <summary>Перемальовує рядок F-клавіш, якщо змінився стан Ctrl/Alt/Shift.</summary>
+    void UpdateFKeyBar()
+    {
+        var mods = Keyboard.Modifiers & BarModifiers;
+        if (mods == _fkeyMods) return;
+        _fkeyMods = mods;
+        BuildFKeyBar();
+    }
+
+    /// <summary>Повертає звичайний рядок F-клавіш (наприклад, коли вікно втратило фокус із натиснутим модифікатором).</summary>
+    void ResetFKeyBar()
+    {
+        if (_fkeyMods == ModifierKeys.None) return;
+        _fkeyMods = ModifierKeys.None;
+        BuildFKeyBar();
+    }
+
+    /// <summary>Клік по рядку виконує те, що на ньому зараз написано: з утримуваним Ctrl/Alt/Shift — комбінацію.</summary>
+    void RunFKeyFromBar(int n)
+    {
+        if (_viewerMode || Viewer.IsOpen) { RunFKey(n); return; }
+        if (_fkeys.TryGetValue((_fkeyMods, n), out var command)) command.Run();
     }
 
     // ───────────── гарячі клавіші ─────────────
 
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        UpdateFKeyBar();   // Ctrl/Alt/Shift змінюють підписи на рядку F-клавіш
+
         if (Viewer.IsOpen)
         {
             var viewerKey = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -203,42 +273,21 @@ public partial class MainWindow
 
         var key = e.Key == Key.System ? e.SystemKey : e.Key;   // Alt+Fx та F10 приходять як System
         var m = Keyboard.Modifiers;
-        bool none = m == ModifierKeys.None, ctrl = m == ModifierKeys.Control,
-             alt = m == ModifierKeys.Alt, shift = m == ModifierKeys.Shift;
+        bool none = m == ModifierKeys.None, ctrl = m == ModifierKeys.Control;
         bool handled = true;
+
+        // F-клавіші (і Del як F8) з модифікаторами чи без — за таблицею, з якої беруться й підписи рядка F-клавіш
+        int fn = key == Key.Delete ? 8 : key is >= Key.F1 and <= Key.F10 ? key - Key.F1 + 1 : 0;
+        if (fn > 0 && _fkeys.TryGetValue((m, fn), out var fkey))
+        {
+            fkey.Run();
+            e.Handled = true;
+            return;
+        }
 
         switch (key)
         {
             case Key.Tab when none: Other.FocusCurrent(); break;
-
-            case Key.F1 when none: RunFKey(1); break;
-            case Key.F1 when alt: PickDrive(LeftPanel); break;
-            case Key.F2 when alt: PickDrive(RightPanel); break;
-
-            case Key.F3 when none: RunFKey(3); break;
-            case Key.F3 when ctrl: _active.SetSort(SortKey.Name); break;
-
-            case Key.F4 when none: RunFKey(4); break;
-            case Key.F4 when ctrl: _active.SetSort(SortKey.Ext); break;
-            case Key.F4 when shift: NewFile(); break;
-
-            case Key.F5 when none: RunFKey(5); break;
-            case Key.F5 when ctrl: _active.SetSort(SortKey.Modified); break;
-
-            case Key.F6 when none: RunFKey(6); break;
-            case Key.F6 when shift: Rename(); break;
-            case Key.F6 when ctrl: _active.SetSort(SortKey.Size); break;
-
-            case Key.F7 when none: RunFKey(7); break;
-            case Key.F7 when alt: FindFiles(); break;
-
-            case Key.F8 when none:
-            case Key.Delete when none: RunFKey(8); break;
-            case Key.F8 when shift:
-            case Key.Delete when shift: RunSafe(() => DeleteAsync(true)); break;
-
-            case Key.F9 when none: RunFKey(9); break;
-            case Key.F10 when none: RunFKey(10); break;
 
             case Key.T when ctrl: CycleTheme(); break;
             case Key.H when ctrl: ToggleHidden(); break;

@@ -126,5 +126,6 @@ echo Готово:
 echo    папка: %OUT%
 echo    архів: %ZIP%
 dir /b "%OUT%"
-pause
+rem у CI (GitHub Actions задає CI=true) чекати натискання клавіші не можна
+if not defined CI pause
 exit /b 0

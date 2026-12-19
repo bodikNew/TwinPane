@@ -52,12 +52,19 @@ public partial class FilePanel
 
     SortKey _sort = SortKey.Name;
     bool _desc;
+
+    // заголовки колонок: текст + стан сортування (підсвітка й стрілка напряму)
+    readonly ColumnHeader _hName = new(), _hExt = new(), _hSize = new(), _hDate = new();
     string _typed = "";
     DateTime _typedAt = DateTime.MinValue;
 
     public FilePanel()
     {
         InitializeComponent();
+        ColName.Header = _hName;
+        ColExt.Header = _hExt;
+        ColSize.Header = _hSize;
+        ColDate.Header = _hDate;
         Lv.ItemsSource = Items;
         GotKeyboardFocus += (_, _) => PanelActivated?.Invoke(this);
         Lv.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(Header_Click));
@@ -69,10 +76,20 @@ public partial class FilePanel
 
     void ApplyLanguage()
     {
-        ColName.Header = Loc.GetStringForKey("col.name");
-        ColExt.Header = Loc.GetStringForKey("col.type");
-        ColSize.Header = Loc.GetStringForKey("col.size");
-        ColDate.Header = Loc.GetStringForKey("col.modified");
+        _hName.Text = Loc.GetStringForKey("col.name");
+        _hExt.Text = Loc.GetStringForKey("col.type");
+        _hSize.Text = Loc.GetStringForKey("col.size");
+        _hDate.Text = Loc.GetStringForKey("col.modified");
+        UpdateSortHeaders();
+    }
+
+    /// <summary>Підсвічує заголовок колонки, за якою відсортовано список, і показує напрям стрілкою.</summary>
+    void UpdateSortHeaders()
+    {
+        _hName.SetSort(_sort == SortKey.Name, _desc);
+        _hExt.SetSort(_sort == SortKey.Ext, _desc);
+        _hSize.SetSort(_sort == SortKey.Size, _desc);
+        _hDate.SetSort(_sort == SortKey.Modified, _desc);
     }
 
     void OnLanguageChanged()
@@ -108,6 +125,9 @@ public partial class FilePanel
         ColSize.Width = cw * 14 + 14;
         ColDate.Width = cw * 14 + 14;
         ColName.Width = Math.Max(120, Lv.ActualWidth - ColExt.Width - ColSize.Width - ColDate.Width - 30);
+
+        double arrow = Math.Max(6, Math.Round(FontSize * 0.55));   // стрілка напряму сортування росте разом зі шрифтом
+        foreach (var h in new[] { _hName, _hExt, _hSize, _hDate }) h.ArrowSize = arrow;
     }
 
     // ───────────── навігація ─────────────
@@ -282,6 +302,7 @@ public partial class FilePanel
     {
         if (_sort == key) _desc = !_desc;
         else { _sort = key; _desc = false; }
+        UpdateSortHeaders();
         Reload();
     }
 

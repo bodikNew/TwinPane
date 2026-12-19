@@ -53,6 +53,41 @@
       </Style.Triggers>
     </Style>
 
+    <!-- заголовок колонки: текст і стрілка напряму сортування (▲ за зростанням, ▼ за спаданням) лише в відсортованої колонки; колір стрілки — колір тексту заголовка -->
+    <DataTemplate x:Key="SortHeaderTemplate">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Text="{Binding Text}"/>
+            <Path Margin="5,0,0,0" VerticalAlignment="Center" Stretch="Uniform" Data="M0,6 L5,0 L10,6 Z"
+                  Width="{Binding ArrowSize}"
+                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=GridViewColumnHeader}}">
+              <Path.Style>
+                <Style TargetType="Path">
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsAscending}" Value="True">
+                      <Setter Property="Visibility" Value="Visible"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Path.Style>
+            </Path>
+            <Path Margin="5,0,0,0" VerticalAlignment="Center" Stretch="Uniform" Data="M0,0 L10,0 L5,6 Z"
+                  Width="{Binding ArrowSize}"
+                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=GridViewColumnHeader}}">
+              <Path.Style>
+                <Style TargetType="Path">
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsDescending}" Value="True">
+                      <Setter Property="Visibility" Value="Visible"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Path.Style>
+            </Path>
+      </StackPanel>
+    </DataTemplate>
+
     <Style x:Key="HeaderStyle" TargetType="GridViewColumnHeader">
       <Setter Property="Background" Value="{DynamicResource BarBg}"/>
       <Setter Property="Foreground" Value="{DynamicResource ColHeadFg}"/>
@@ -92,7 +127,7 @@
                 SelectionChanged="Lv_SelectionChanged">
         <ListView.View>
           <GridView AllowsColumnReorder="False" ColumnHeaderContainerStyle="{StaticResource HeaderStyle}">
-            <GridViewColumn x:Name="ColName" Width="300">
+            <GridViewColumn x:Name="ColName" Width="300" HeaderTemplate="{StaticResource SortHeaderTemplate}">
               <GridViewColumn.CellTemplate>
                 <DataTemplate>
                   <Grid>
@@ -119,9 +154,9 @@
                 </DataTemplate>
               </GridViewColumn.CellTemplate>
             </GridViewColumn>
-            <GridViewColumn x:Name="ColExt"  Width="60"  DisplayMemberBinding="{Binding Ext}"/>
-            <GridViewColumn x:Name="ColSize" Width="120" DisplayMemberBinding="{Binding SizeText}"/>
-            <GridViewColumn x:Name="ColDate" Width="130" DisplayMemberBinding="{Binding DateText}"/>
+            <GridViewColumn x:Name="ColExt"  Width="60"  HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding Ext}"/>
+            <GridViewColumn x:Name="ColSize" Width="120" HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding SizeText}"/>
+            <GridViewColumn x:Name="ColDate" Width="130" HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding DateText}"/>
           </GridView>
         </ListView.View>
       </ListView>

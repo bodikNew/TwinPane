@@ -49,7 +49,10 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          $version = (Select-Xml -Path TwinPane.csproj -XPath '//Version').Node.InnerText
+          $version = (Select-Xml -Path TwinPane.csproj -XPath '//Version').Node.InnerText.Trim()
+          if ($version.StartsWith('v')) {
+            throw "<Version> in TwinPane.csproj is '$version': remove the leading 'v' (use '$($version.TrimStart('v'))'). The 'v' belongs only to the git tag."
+          }
           $tag = $env:TAG.TrimStart('v')
           if ($version -ne $tag) { throw "Tag '$env:TAG' does not match <Version> $version in TwinPane.csproj" }
 

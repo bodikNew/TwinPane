@@ -168,5 +168,15 @@
   "overwrite.dir": "Folder «{0}» already exists in:\n{1}\n\nMerge into it, overwriting files that have the same names?",
   "overwrite.yes": "Overwrite",
   "overwrite.all": "Overwrite all",
-  "overwrite.skip": "Skip"
+  "overwrite.skip": "Skip",
+  "fkey.shift.4": "NewFile",
+  "fkey.shift.6": "Rename",
+  "fkey.shift.8": "Erase",
+  "fkey.ctrl.3": "ByName",
+  "fkey.ctrl.4": "ByType",
+  "fkey.ctrl.5": "ByDate",
+  "fkey.ctrl.6": "BySize",
+  "fkey.alt.1": "DriveL",
+  "fkey.alt.2": "DriveR",
+  "fkey.alt.7": "Find"
 }

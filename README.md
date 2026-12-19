@@ -37,6 +37,7 @@ The application is small, so a simple "window → panels → helper classes" sch
 | App | App.xaml(.cs) | Startup, encoding registration, loading of settings and colours before the window is created |
 | MainWindow | MainWindow.xaml(.cs) | Two panels, the F-key bar, global hotkeys, orchestration of operations |
 | FilePanel | FilePanel.xaml(.cs) | A single panel: list, navigation, sorting, marking, quick search |
+| ColumnHeader | ColumnHeader.cs | Column header model: text and sort state (direction arrow) |
 | FileItem | FileItem.cs | List item model with change notification for the mark state |
 | FileOps | FileOps.cs | Copy, move and delete with progress and cancellation (OpContext; no UI dependency) |
 | Dialogs | Dialogs.cs | Input dialog, password prompt, options dialog |
@@ -80,7 +81,7 @@ Navigation and list building run on the UI thread. Copy, move and delete are sta
 
 ### 5.1. Window layout
 
-Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Each panel consists of three parts: the current path line, the list (columns "Name", "Type", "Size", "Modified") and a bottom summary bar (marked items or information about the current one). The active panel is highlighted with a border. The window title shows the application version (taken from `<Version>` in `TwinPane.csproj`), so it is always clear which build is running.
+Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Each panel consists of three parts: the current path line, the list (columns "Name", "Type", "Size", "Modified") and a bottom summary bar (marked items or information about the current one). The active panel is highlighted with a border. The header of the column the list is sorted by carries an arrow for the direction (▲ ascending, ▼ descending) in the colour of the header text; the state is kept separately for each panel. The window title shows the application version (taken from `<Version>` in `TwinPane.csproj`), so it is always clear which build is running.
 
 ### 5.2. Hotkeys
 
@@ -112,6 +113,8 @@ Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Eac
 | Esc, F3, F10 (in the viewer) | Close the viewer layer and return to the panels |
 
 Keys are handled in the window's PreviewKeyDown, so global commands take priority while navigation inside the list stays in the panel. Combinations with Alt and F10 arrive as Key.System, so the code normalises them through SystemKey.
+
+**The F-key bar follows the modifiers.** While Ctrl, Shift or Alt is held, the labels of the bottom bar change to the commands bound to that modifier (Ctrl: sort by name / type / date / size on F3–F6; Shift: new file F4, rename F6, delete permanently F8; Alt: left / right drive F1 / F2, find files F7). Cells without a command stay empty; releasing the key, or switching to another window, restores the usual bar. A click on the bar runs what is written on it at that moment. Keys and labels come from one table (`MainWindow.CreateFKeyCommands`), so they cannot disagree.
 
 ### 5.3. Interface languages
 
@@ -274,6 +277,7 @@ TwinPane — графічний (не консольний) двопанельн
 | App | App.xaml(.cs) | Запуск, реєстрація кодувань, завантаження налаштувань і кольорів до створення вікна |
 | MainWindow | MainWindow.xaml(.cs) | Дві панелі, смуга F-клавіш, глобальні гарячі клавіші, оркестрація операцій |
 | FilePanel | FilePanel.xaml(.cs) | Одна панель: список, навігація, сортування, позначення, швидкий пошук |
+| ColumnHeader | ColumnHeader.cs | Модель заголовка колонки: текст і стан сортування (стрілка напряму) |
 | FileItem | FileItem.cs | Модель елемента списку з сповіщенням про зміну позначення |
 | FileOps | FileOps.cs | Копіювання, переміщення, видалення з прогресом і скасуванням (OpContext; без залежності від UI) |
 | Dialogs | Dialogs.cs | Діалог введення, запит пароля, діалог опцій |
@@ -317,7 +321,7 @@ TwinPane — графічний (не консольний) двопанельн
 
 ### 5.1. Розмітка вікна
 
-Дві рівні панелі зверху і смуга з десяти кнопок F1–F10 унизу. Кожна панель складається з трьох частин: рядок поточного шляху, список (колонки «Ім'я», «Тип», «Розмір», «Змінено») і нижня смуга зі зведенням (позначені елементи або відомості про поточний). Активну панель виділяє рамка. У заголовку вікна показано версію застосунку (з `<Version>` у `TwinPane.csproj`), тож завжди видно, яка збірка запущена.
+Дві рівні панелі зверху і смуга з десяти кнопок F1–F10 унизу. Кожна панель складається з трьох частин: рядок поточного шляху, список (колонки «Ім'я», «Тип», «Розмір», «Змінено») і нижня смуга зі зведенням (позначені елементи або відомості про поточний). Активну панель виділяє рамка. Заголовок колонки, за якою відсортовано список, має стрілку напряму (▲ за зростанням, ▼ за спаданням) кольору тексту заголовка; стан зберігається окремо для кожної панелі. У заголовку вікна показано версію застосунку (з `<Version>` у `TwinPane.csproj`), тож завжди видно, яка збірка запущена.
 
 ### 5.2. Гарячі клавіші
 
@@ -349,6 +353,8 @@ TwinPane — графічний (не консольний) двопанельн
 | Esc, F3, F10 (у переглядачі) | Закрити шар переглядача й повернутися до панелей |
 
 Клавіші обробляються в PreviewKeyDown вікна, тож глобальні команди мають пріоритет, а навігація всередині списку лишається в панелі. Комбінації з Alt і F10 надходять як Key.System, тому код нормалізує їх через SystemKey.
+
+**Рядок F-клавіш стежить за модифікаторами.** Поки утримується Ctrl, Shift або Alt, підписи нижнього рядка змінюються на команди цього модифікатора (Ctrl: сортування за ім'ям / типом / датою / розміром на F3–F6; Shift: новий файл F4, перейменувати F6, видалити назавжди F8; Alt: лівий / правий диск F1 / F2, пошук файлів F7). Клітинки без команди лишаються порожніми; після відпускання клавіші або переходу в інше вікно повертається звичайний рядок. Клік по рядку виконує те, що на ньому зараз написано. Клавіші й підписи беруться з однієї таблиці (`MainWindow.CreateFKeyCommands`), тож розійтися вони не можуть.
 
 ### 5.3. Мови інтерфейсу
 
