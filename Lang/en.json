@@ -127,7 +127,7 @@
   "help.n.markNote": "Commands act on the marked items; if nothing is marked — on the current one.",
   "help.s.files": "Files and folders",
   "help.d.files.view": "View a file (text, hex, image); on a folder — calculate its size",
-  "help.d.files.edit": "Edit in Notepad",
+  "help.d.files.edit": "Edit in the external editor (Notepad unless set in Options)",
   "help.d.files.newfile": "New file",
   "help.d.files.copy": "Copy to the other panel",
   "help.d.files.move": "Move to the other panel",
@@ -157,7 +157,7 @@
   "help.n.zipNote": "Changes to a ZIP are made on a copy that then replaces the original, so a failure or cancellation does not damage the archive.",
   "help.n.encNote": "Encrypted archives: the password is asked on first access and remembered until exit.",
   "help.s.settings": "Appearance and settings",
-  "help.d.settings.options": "Options: language, colour scheme, font, size, hidden files, icons",
+  "help.d.settings.options": "Options: language, colour scheme, font, size, hidden files, icons, external editor",
   "help.d.settings.sort": "Sort by name / type / date / size (press again to reverse)",
   "help.d.settings.hidden": "Show / hide hidden and system files",
   "help.d.settings.theme": "Next colour scheme",
@@ -178,5 +178,11 @@
   "fkey.ctrl.6": "BySize",
   "fkey.alt.1": "DriveL",
   "fkey.alt.2": "DriveR",
-  "fkey.alt.7": "Find"
+  "fkey.alt.7": "Find",
+  "options.editor": "Editor (F4):",
+  "options.editorHint": "Program and arguments; {file} marks where the file path goes (otherwise it is appended). Leave empty to use Notepad. Examples: notepad++.exe   code -g {file}   \"C:\\Tools\\Edit.exe\" /open {file}",
+  "options.editorBrowse": "Choose an editor",
+  "options.filterPrograms": "Programs",
+  "options.filterAll": "All files",
+  "editor.startFailed": "Could not start the editor «{0}»:\n{1}\n\nCheck the editor in Options (F9)."
 }

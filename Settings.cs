@@ -23,6 +23,12 @@ public class AppSettings
     /// <summary>Кодова сторінка імен у ZIP без прапорця UTF-8 (старі архіви): 0 — авто, 866, 1251.</summary>
     public int ArchiveCodePage { get; set; }
 
+    /// <summary>
+    /// Зовнішній редактор для F4 і Shift+F4: командний рядок («програма [аргументи]», {file} — місце для шляху).
+    /// Порожній — Блокнот. Докладніше див. <see cref="ExternalEditor"/>.
+    /// </summary>
+    public string ExternalEditor { get; set; } = "";
+
     // Останні значення діалогу пошуку (Alt+F7); текст «Містить» не зберігається.
     public string SearchMask { get; set; } = "*";
     public bool SearchMatchCase { get; set; }

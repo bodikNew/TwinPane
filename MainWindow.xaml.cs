@@ -484,13 +484,15 @@ public partial class MainWindow
     {
         if (_active.IsArchive) { Error(Loc.GetStringForKey("archive.noEdit")); return; }
         if (_active.Current is { IsReal: true, IsDir: false } c)
-            StartNotepad(c.FullPath);
+            OpenInEditor(c.FullPath);
     }
 
-    void StartNotepad(string path)
+    /// <summary>Відкриває файл у зовнішньому редакторі з опцій (F9); без налаштування — у Блокноті.</summary>
+    void OpenInEditor(string path)
     {
-        try { Process.Start(new ProcessStartInfo("notepad.exe", $"\"{path}\"") { UseShellExecute = true }); }
-        catch (Exception ex) { Error(ex.Message); }
+        var command = ExternalEditor.Build(AppSettings.Current.ExternalEditor, path);
+        try { ExternalEditor.Start(command, path); }
+        catch (Exception ex) { Error(Loc.GetStringForKey("editor.startFailed", command.FileName, ex.Message)); }
     }
 
     void Error(string msg) =>
@@ -513,7 +515,7 @@ public partial class MainWindow
                 var path = Path.Combine(_active.CurrentPath, name);
                 if (!File.Exists(path)) File.Create(path).Dispose();
                 _active.Reload(name);
-                StartNotepad(path);
+                OpenInEditor(path);
             }
             catch (Exception ex) { Error(ex.Message); }
         }

@@ -6,7 +6,7 @@ namespace TwinPane;
 
 public partial class App
 {
-    /// <summary>Версія застосунку: береться зі складання, а воно — з &lt;Version&gt; у TwinPane.csproj.</summary>
+    /// <summary>Версія застосунку: береться зі збірки, а вона — з &lt;Version&gt; у TwinPane.csproj.</summary>
     public static string Version { get; } = ReadVersion();
 
     static string ReadVersion()

@@ -69,7 +69,7 @@ Navigation and list building run on the UI thread. Copy, move and delete are sta
 
 **FileItem** — Name, Ext, FullPath, IsDir, IsUp (the ".." entry), IsDrive, IsHidden, Size, Modified and IsMarked. Only IsMarked changes at runtime, so it is the only property with INotifyPropertyChanged. The IsReal property (neither ".." nor a drive) separates the items that operations are allowed on.
 
-**AppSettings** — Language (language code, default uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (show hidden and system files, default no), ShowIcons (file icons, default yes), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (window state) and LeftPath / RightPath (the panel folders at the moment of exit), ArchiveCodePage (encoding of names in old ZIP files: 0 — auto/UTF-8, 866, 1251), SearchMask / SearchMatchCase / SearchInArchives (the last values of the search window; the "Containing text" value is not saved). Stored in `%AppData%\TwinPane\settings.json`. Read and write errors are silently ignored and the default values are applied.
+**AppSettings** — Language (language code, default uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (show hidden and system files, default no), ShowIcons (file icons, default yes), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (window state) and LeftPath / RightPath (the panel folders at the moment of exit), ArchiveCodePage (encoding of names in old ZIP files: 0 — auto/UTF-8, 866, 1251), ExternalEditor (command line of the editor for F4), SearchMask / SearchMatchCase / SearchInArchives (the last values of the search window; the "Containing text" value is not saved). Stored in `%AppData%\TwinPane\settings.json`. Read and write errors are silently ignored and the default values are applied.
 
 **ThemeInfo** — Id, TitleKey (the key of the name in the language pack) and an array of 24 colours in a fixed order.
 
@@ -93,7 +93,7 @@ Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Eac
 | Insert, Num+, Num−, Num\* | Mark, mark all, unmark, invert |
 | Shift+↑ / Shift+↓ | Mark or unmark the current item and move one row up / down |
 | Typing letters | Quick search by name (resets after ≈1.2 s) |
-| F3 / F4 / Shift+F4 | View (text, hex, image) / edit in Notepad / new file |
+| F3 / F4 / Shift+F4 | View (text, hex, image) / edit in the external editor (Notepad by default) / new file |
 | In the image viewer: ← / →, PageUp / PageDown, Home / End | Previous / next image in the folder, first / last |
 | In the image viewer: wheel, + / −, 0, 1, double click | Zoom, fit to window, 100 %, toggle "fit / 100 %" |
 | F5 / F6 / Shift+F6 | Copy / move / rename |
@@ -209,6 +209,15 @@ Alt+F7 opens the modal `SearchWindow` with the fields "File mask", "Containing t
 - **Go to.** Enter, a double click or "Go to" closes the window, and the active panel navigates to the folder of the found item (including inside an archive) and puts the cursor on it.
 - **Persistence.** The mask and both options are stored in `settings.json` (`SearchMask`, `SearchMatchCase`, `SearchInArchives`). The "Containing text" value lives only until the application exits.
 
+### 6.10. External editor
+
+F4 and Shift+F4 open the file in an external editor. It is set in the "Editor (F4)" field of the options (F9) as a command line `program [arguments]` (`AppSettings.ExternalEditor`); the "…" button opens a program picker. An empty field means Notepad.
+
+- **File path.** `{file}` is replaced with the path in quotes (case-insensitive, may be repeated; `"{file}"` already in quotes is not doubled). Without `{file}` the path is appended. Examples: `notepad++.exe`, `code -g {file}`, `"C:\Tools\Edit.exe" /open {file}`.
+- **Parsing the program** (`ExternalEditor.Build`). The program is either quoted, or an existing file (even with spaces in an unquoted path), or the first word of the line. Environment variables (`%ProgramFiles%`) are expanded in the setting, but not in the file path.
+- **Starting.** Through the shell (`UseShellExecute`), so names from `PATH` (`code`) and `.bat`/`.cmd` files work; the working directory is the file's folder. A start failure is reported with the editor's name and a hint to check the options.
+- **Persistence.** The value is stored in `settings.json` on "OK" (on "Cancel" the previous one stays). Files inside archives still cannot be edited.
+
 ## 7. Colour schemes and fonts
 
 - All colours are defined as named application resources (DynamicResource), so changing the scheme updates the interface without a restart.
@@ -309,7 +318,7 @@ TwinPane — графічний (не консольний) двопанельн
 
 **FileItem** — Name, Ext, FullPath, IsDir, IsUp (запис «..»), IsDrive, IsHidden, Size, Modified та IsMarked. Тільки IsMarked змінюється під час роботи, тому лише вона має INotifyPropertyChanged. Властивість IsReal (не «..» і не диск) відділяє елементи, з якими дозволено операції.
 
-**AppSettings** — Language (код мови, типово uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (показувати приховані та системні файли, типово ні), ShowIcons (значки файлів, типово так), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (стан вікна) та LeftPath / RightPath (каталоги панелей на момент виходу), ArchiveCodePage (кодування імен у старих ZIP: 0 — авто/UTF-8, 866, 1251), SearchMask / SearchMatchCase / SearchInArchives (останні значення вікна пошуку; текст «Містить» не зберігається). Зберігається у файлі `%AppData%\TwinPane\settings.json`. Помилки читання й запису мовчки ігноруються, застосовуються значення за замовчуванням.
+**AppSettings** — Language (код мови, типово uk), Theme, FontFamily, FontSize, MonoOnly, ShowHidden (показувати приховані та системні файли, типово ні), ShowIcons (значки файлів, типово так), WindowLeft / WindowTop / WindowWidth / WindowHeight / WindowMaximized (стан вікна) та LeftPath / RightPath (каталоги панелей на момент виходу), ArchiveCodePage (кодування імен у старих ZIP: 0 — авто/UTF-8, 866, 1251), ExternalEditor (командний рядок редактора для F4), SearchMask / SearchMatchCase / SearchInArchives (останні значення вікна пошуку; текст «Містить» не зберігається). Зберігається у файлі `%AppData%\TwinPane\settings.json`. Помилки читання й запису мовчки ігноруються, застосовуються значення за замовчуванням.
 
 **ThemeInfo** — Id, TitleKey (ключ назви в мовному пакеті) та масив із 24 кольорів у фіксованому порядку.
 
@@ -333,7 +342,7 @@ TwinPane — графічний (не консольний) двопанельн
 | Insert, Num+, Num−, Num\* | Позначити, позначити всі, зняти, інвертувати |
 | Shift+↑ / Shift+↓ | Позначити або зняти позначення з поточного елемента й перейти на рядок вгору / вниз |
 | Набір літер | Швидкий пошук по імені (скидається через ≈1,2 с) |
-| F3 / F4 / Shift+F4 | Перегляд (текст, hex, зображення) / редагування в Блокноті / новий файл |
+| F3 / F4 / Shift+F4 | Перегляд (текст, hex, зображення) / редагування у зовнішньому редакторі (за замовчуванням Блокнот) / новий файл |
 | У переглядачі зображень: ← / →, PageUp / PageDown, Home / End | Попереднє / наступне зображення каталогу, перше / останнє |
 | У переглядачі зображень: колесо, + / −, 0, 1, подвійний клік | Масштаб, вмістити у вікно, 100 %, перемикання «вмістити / 100 %» |
 | F5 / F6 / Shift+F6 | Копіювати / перемістити / перейменувати |
@@ -448,6 +457,15 @@ Alt+F7 відкриває модальне вікно `SearchWindow` з поля
 - **Потоки й результати.** Пошук іде в `Task.Run`; знахідки потрапляють у `ConcurrentQueue`, а таймер (≈120 мс) переносить їх у список в UI-потоці, тож тисячі знахідок не підвішують вікно. Рядок стану показує, який каталог переглядається. Esc (або кнопка «Зупинити») зупиняє пошук, повторний Esc закриває вікно; закриття вікна під час пошуку скасовує його.
 - **Перехід.** Enter, подвійний клік або «Перейти» закривають вікно, а активна панель переходить у каталог знайденого елемента (у тому числі всередині архіву) і ставить на нього курсор.
 - **Збереження.** Маска й обидва прапорці зберігаються в `settings.json` (`SearchMask`, `SearchMatchCase`, `SearchInArchives`). Текст «Містить» живе лише до виходу із застосунку.
+
+### 6.10. Зовнішній редактор
+
+F4 і Shift+F4 відкривають файл у зовнішньому редакторі. Його задає поле «Редактор (F4)» в опціях (F9) — командний рядок `програма [аргументи]` (`AppSettings.ExternalEditor`); кнопка «…» відкриває вибір програми. Порожнє поле — Блокнот.
+
+- **Шлях до файлу.** Замість `{file}` підставляється шлях у лапках (регістр не важливий, можна кілька разів; `"{file}"` у лапках не подвоюється). Якщо `{file}` немає, шлях дописується в кінець. Приклади: `notepad++.exe`, `code -g {file}`, `"C:\Tools\Edit.exe" /open {file}`.
+- **Розбір програми** (`ExternalEditor.Build`). Програма — або в лапках, або існуючий файл (навіть зі шляхом із пробілами без лапок), або перше слово рядка. Змінні середовища (`%ProgramFiles%`) розкриваються в налаштуванні, але не в шляху до файлу.
+- **Запуск.** Через оболонку (`UseShellExecute`), тож працюють і назви з `PATH` (`code`), і `.bat`/`.cmd`; робочий каталог — каталог файлу. Помилку запуску показано повідомленням з назвою редактора й підказкою перевірити опції.
+- **Збереження.** Значення записується в `settings.json` за «OK» (за «Скасувати» лишається попереднє). Редагувати файли всередині архівів, як і раніше, не можна.
 
 ## 7. Кольорові схеми та шрифти
 

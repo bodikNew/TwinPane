@@ -152,7 +152,7 @@ public static class Dialogs
         bool init = true;
 
         Window win = null!;
-        TextBlock lblLang = null!, lblTheme = null!, lblFont = null!, lblSize = null!, lblEnc = null!;
+        TextBlock lblLang = null!, lblTheme = null!, lblFont = null!, lblSize = null!, lblEnc = null!, lblEditor = null!;
 
         var langBox = new ComboBox { ItemsSource = Loc.Languages, DisplayMemberPath = "Name", SelectedValuePath = "Id" };
         langBox.SelectedValue = Loc.Current;
@@ -165,6 +165,25 @@ public static class Dialogs
         var iconsCheck = new CheckBox { Content = Loc.GetStringForKey("options.showIcons"), IsChecked = settings.ShowIcons };
         var fontBox = new ComboBox();
         var sizeBox = new ComboBox();
+
+        // зовнішній редактор: рядок команди + кнопка вибору програми; зберігається за «OK»
+        var editorBox = new TextBox
+        {
+            Text = settings.ExternalEditor,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            ToolTip = Loc.GetStringForKey("options.editorHint")
+        };
+        var browseButton = new Button
+        {
+            Content = "…",
+            Width = 28,
+            Margin = new Thickness(6, 0, 0, 0),
+            ToolTip = Loc.GetStringForKey("options.editorBrowse")
+        };
+        var editorPanel = new DockPanel();
+        DockPanel.SetDock(browseButton, Dock.Right);
+        editorPanel.Children.Add(browseButton);
+        editorPanel.Children.Add(editorBox);
         var ok = new Button { Content = Loc.GetStringForKey("common.ok"), Width = 80, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
         var cancel = new Button { Content = Loc.GetStringForKey("common.cancel"), Width = 90, IsCancel = true };
 
@@ -195,6 +214,9 @@ public static class Dialogs
             hiddenCheck.Content = Loc.GetStringForKey("options.showHidden");
             iconsCheck.Content = Loc.GetStringForKey("options.showIcons");
             lblEnc.Text = Loc.GetStringForKey("options.archiveEncoding");
+            lblEditor.Text = Loc.GetStringForKey("options.editor");
+            editorBox.ToolTip = Loc.GetStringForKey("options.editorHint");
+            browseButton.ToolTip = Loc.GetStringForKey("options.editorBrowse");
             ok.Content = Loc.GetStringForKey("common.ok");
             cancel.Content = Loc.GetStringForKey("common.cancel");
             themeBox.ItemsSource = null;
@@ -244,7 +266,7 @@ public static class Dialogs
         var grid = new Grid { Margin = new Thickness(14) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 9; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 0; i < 10; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         TextBlock Row(int r, string label, FrameworkElement c)
         {
@@ -265,6 +287,7 @@ public static class Dialogs
         Row(5, "", hiddenCheck);
         Row(6, "", iconsCheck);
         lblEnc = Row(7, Loc.GetStringForKey("options.archiveEncoding"), encBox);
+        lblEditor = Row(8, Loc.GetStringForKey("options.editor"), editorPanel);
 
         var buttons = new StackPanel
         {
@@ -272,7 +295,7 @@ public static class Dialogs
             HorizontalAlignment = HorizontalAlignment.Right,
             Children = { ok, cancel }
         };
-        Grid.SetRow(buttons, 8);
+        Grid.SetRow(buttons, 9);
         Grid.SetColumnSpan(buttons, 2);
         grid.Children.Add(buttons);
 
@@ -288,9 +311,22 @@ public static class Dialogs
             ShowInTaskbar = false
         };
         ok.Click += (_, _) => win.DialogResult = true;
+        browseButton.Click += (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = Loc.GetStringForKey("options.editorBrowse"),
+                Filter = Loc.GetStringForKey("options.filterPrograms") + "|*.exe;*.bat;*.cmd|" +
+                         Loc.GetStringForKey("options.filterAll") + "|*.*",
+                CheckFileExists = true
+            };
+            if (dialog.ShowDialog(win) == true)
+                editorBox.Text = dialog.FileName.Contains(' ') ? "\"" + dialog.FileName + "\"" : dialog.FileName;
+        };
 
         if (win.ShowDialog() == true)
         {
+            settings.ExternalEditor = editorBox.Text.Trim();
             AppSettings.Save();
         }
         else
