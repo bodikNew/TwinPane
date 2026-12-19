@@ -1,0 +1,146 @@
+name: Build, test and publish
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]          # v0.4.2 -> builds the release zips and creates a GitHub Release
+  pull_request:
+    branches: [main]
+  workflow_dispatch:       # manual run from the Actions tab
+
+# Least privilege by default; only the release job gets write access.
+permissions:
+  contents: read
+
+# A new push to the same branch/PR cancels the previous run (never for tags and main).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  # ---------------------------------------------------------------- build + test
+  test:
+    name: Build and test
+    runs-on: windows-latest        # WPF (net8.0-windows) builds and runs tests on Windows only
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # For a release tag, the tag must match <Version> in TwinPane.csproj,
+      # otherwise the zip name (taken from the csproj) would disagree with the release.
+      - name: Check tag against <Version>
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Select-Xml -Path TwinPane.csproj -XPath '//Version').Node.InnerText
+          $tag = $env:TAG.TrimStart('v')
+          if ($version -ne $tag) { throw "Tag '$env:TAG' does not match <Version> $version in TwinPane.csproj" }
+
+      - name: Restore
+        run: dotnet restore TwinPane.Tests
+
+      # No .sln in the repo: building the test project also builds TwinPane.csproj (project reference).
+      # --no-incremental: never trust file timestamps, always compile from scratch.
+      - name: Build
+        run: dotnet build TwinPane.Tests -c Release --no-restore --no-incremental
+
+      - name: Test
+        run: >
+          dotnet test TwinPane.Tests -c Release --no-build
+          --logger "trx;LogFileName=test-results.trx"
+          --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults/*.trx
+          if-no-files-found: warn
+          retention-days: 14
+
+  # ---------------------------------------------------------------- publish
+  publish:
+    name: Publish (${{ matrix.mode }}, ${{ matrix.arch }})
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [portable, full]     # portable: needs .NET 8 Desktop Runtime; full: self-contained
+        arch: [win-x64]            # add win-arm64 here to build for ARM as well
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # The same script that is used locally. Tests already ran in the "test" job;
+      # the script does not wait for a key press when CI is set.
+      - name: Publish and zip
+        shell: cmd
+        env:
+          SKIP_TESTS: "1"
+        run: call publish.cmd ${{ matrix.mode }} ${{ matrix.arch }}
+
+      - name: Upload zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: TwinPane-${{ matrix.mode }}-${{ matrix.arch }}
+          path: publish/TwinPane-*-${{ matrix.mode }}-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------- release (tags only)
+  release:
+    name: GitHub Release
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: TwinPane-*
+          merge-multiple: true
+          path: dist
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l dist
+          # versions with a suffix (v0.5.0-beta.1) are published as pre-releases
+          flags=""
+          if [[ "$TAG" == *-* ]]; then flags="--prerelease"; fi
+          gh release create "$TAG" dist/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "TwinPane ${TAG#v}" \
+            --generate-notes $flags
