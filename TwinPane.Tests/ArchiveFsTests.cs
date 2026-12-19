@@ -107,7 +107,7 @@ public class ArchiveFsTests : IDisposable
         var items = ArchiveFs.List(zip, "");
 
         Assert.Equal(new[] { "docs", "empty" }, items.Where(i => i.IsDir).Select(i => i.Name).OrderBy(n => n).ToArray());
-        var file = Assert.Single(items.Where(i => !i.IsDir));
+        var file = Assert.Single(items, i => !i.IsDir);
         Assert.Equal("readme.txt", file.Name);
         Assert.Equal("txt", file.Ext);
         Assert.Equal(5L, file.Size);
@@ -123,11 +123,11 @@ public class ArchiveFsTests : IDisposable
 
         var items = ArchiveFs.List(zip, "docs");
 
-        var dir = Assert.Single(items.Where(i => i.IsDir));
+        var dir = Assert.Single(items, i => i.IsDir);
         Assert.Equal("img", dir.Name);          // каталог без власного запису, лише з імен файлів
         Assert.Equal("docs/img", dir.EntryName);
         Assert.Equal(zip + @"\docs\img", dir.FullPath);
-        var file = Assert.Single(items.Where(i => !i.IsDir));
+        var file = Assert.Single(items, i => !i.IsDir);
         Assert.Equal("a.txt", file.Name);
         Assert.Equal("docs/a.txt", file.EntryName);
     }
@@ -453,7 +453,7 @@ public class ArchiveFsTests : IDisposable
     }
 
     [Fact]
-    public void Provider_CanBeCalledFromBackgroundThread()
+    public async Task Provider_CanBeCalledFromBackgroundThread()
     {
         var path = _t.P("secret-" + Guid.NewGuid().ToString("N") + ".7z");
         int threadOfCall = -1;
@@ -463,9 +463,7 @@ public class ArchiveFsTests : IDisposable
             return "pw";
         });
 
-        string? result = null;
-        var worker = Task.Run(() => result = ArchivePasswords.Ask(path, false));
-        worker.Wait();
+        string? result = await Task.Run(() => ArchivePasswords.Ask(path, false));
 
         Assert.Equal("pw", result);
         Assert.NotEqual(-1, threadOfCall);
