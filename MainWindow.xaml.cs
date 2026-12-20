@@ -26,6 +26,7 @@ public partial class MainWindow
     public MainWindow()
     {
         InitializeComponent();
+        Dialogs.Host = DialogHost;
         Title = $"TwinPane {App.Version}";   // за версією в заголовку видно, що запущено саме свіжу збірку
         RestoreWindowBounds();
         ThemeManager.ApplyFont(this);
@@ -129,6 +130,7 @@ public partial class MainWindow
     // Closing спрацьовує і для F10 / Alt+F4 / кнопки закриття, і при завершенні сеансу Windows.
     protected override void OnClosing(CancelEventArgs e)
     {
+        DialogHost.CancelAll();   // інакше виклики, що чекають відповіді діалогу, зависли б
         Viewer.Close();
         SaveSession();
         ArchiveFs.CleanTemp();
@@ -144,18 +146,19 @@ public partial class MainWindow
     // вимкнене вікно перефарбовує всі панелі в «неактивні» кольори й забирає фокус.
     bool _busy;
 
-    // Кількість відкритих запитів пароля: поки запит відкритий, вікно прогресу не показується,
-    // інакше воно спливало б поверх діалогу.
+    // Кількість відкритих запитів пароля: поки запит відкритий, діалог прогресу не показується,
+    // інакше він опинився б у стеку діалогів над запитом і закрив би його.
     int _prompting;
 
+    // Під час операції панелі заблоковано, але внутрішній діалог (запит пароля) має лишатися доступним.
     void BlockMouseWhenBusy(object sender, MouseButtonEventArgs e)
     {
-        if (_busy) e.Handled = true;
+        if (_busy && !DialogHost.Owns(e.OriginalSource as DependencyObject)) e.Handled = true;
     }
 
     void BlockWheelWhenBusy(object sender, MouseWheelEventArgs e)
     {
-        if (_busy) e.Handled = true;
+        if (_busy && !DialogHost.Owns(e.OriginalSource as DependencyObject)) e.Handled = true;
     }
 
     void SetActive(FilePanel p)
@@ -255,6 +258,20 @@ public partial class MainWindow
     {
         UpdateFKeyBar();   // Ctrl/Alt/Shift змінюють підписи на рядку F-клавіш
 
+        // відкрито внутрішній діалог: усі клавіші, включно з Esc і Enter, отримує він, а не панелі.
+        // Якщо фокус опинився поза діалогом (його забрала відкладена дія панелі), повертаємо його й
+        // віддаємо клавішу діалогу, щоб панель під ним не відкривала файли й не рухала вибір.
+        if (DialogHost.IsOpen)
+        {
+            if (!DialogHost.Owns(Keyboard.FocusedElement as DependencyObject))
+            {
+                DialogHost.FocusTop();
+                DialogHost.ProcessKey(e);
+                e.Handled = true;
+            }
+            return;
+        }
+
         if (Viewer.IsOpen)
         {
             var viewerKey = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -326,7 +343,7 @@ public partial class MainWindow
                 bool hiddenBefore = AppSettings.Current.ShowHidden;
                 int encBefore = AppSettings.Current.ArchiveCodePage;
                 bool iconsBefore = AppSettings.Current.ShowIcons;
-                Dialogs.Options(this);
+                Dialogs.Options();
                 if (hiddenBefore != AppSettings.Current.ShowHidden || encBefore != AppSettings.Current.ArchiveCodePage ||
                     iconsBefore != AppSettings.Current.ShowIcons)
                     ReloadBoth();
@@ -399,7 +416,7 @@ public partial class MainWindow
         AppSettings.Save();
     }
 
-    void ShowHelp() => HelpWindow.Open(this);
+    void ShowHelp() => Dialogs.Help();
 
     /// <summary>F3: на каталозі — розмір, на файлі — шар переглядача (текст, hex або зображення).</summary>
     async Task ViewCurrentAsync()
@@ -495,13 +512,12 @@ public partial class MainWindow
         catch (Exception ex) { Error(Loc.GetStringForKey("editor.startFailed", command.FileName, ex.Message)); }
     }
 
-    void Error(string msg) =>
-        MessageBox.Show(this, msg, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+    void Error(string msg) => Dialogs.Message(msg, Loc.GetStringForKey("common.error"));
 
     void NewFile()
     {
         if (_active.CurrentPath == "") return;
-        var name = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.newFile.title"), Loc.GetStringForKey("cmd.newFile.label"));
+        var name = Dialogs.Prompt(Loc.GetStringForKey("cmd.newFile.title"), Loc.GetStringForKey("cmd.newFile.label"));
         if (!string.IsNullOrWhiteSpace(name))
         {
             if (_active.IsArchive)
@@ -525,7 +541,7 @@ public partial class MainWindow
     void Rename()
     {
         if (_active.Current is not { IsReal: true } c) return;
-        var name = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.rename.title"), Loc.GetStringForKey("cmd.rename.label"), c.Name);
+        var name = Dialogs.Prompt(Loc.GetStringForKey("cmd.rename.title"), Loc.GetStringForKey("cmd.rename.label"), c.Name);
         if (!string.IsNullOrWhiteSpace(name) && name != c.Name)
         {
             if (_active.IsArchive)
@@ -551,7 +567,7 @@ public partial class MainWindow
     void MakeDir()
     {
         if (_active.CurrentPath == "") return;
-        var name = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.newDir.title"), Loc.GetStringForKey("cmd.newDir.label"));
+        var name = Dialogs.Prompt(Loc.GetStringForKey("cmd.newDir.title"), Loc.GetStringForKey("cmd.newDir.label"));
         if (!string.IsNullOrWhiteSpace(name))
         {
             if (_active.IsArchive)
@@ -572,7 +588,7 @@ public partial class MainWindow
 
     void GoTo()
     {
-        var p = Dialogs.Prompt(this, Loc.GetStringForKey("cmd.goto.title"), Loc.GetStringForKey("cmd.goto.label"), _active.CurrentPath);
+        var p = Dialogs.Prompt(Loc.GetStringForKey("cmd.goto.title"), Loc.GetStringForKey("cmd.goto.label"), _active.CurrentPath);
         if (!string.IsNullOrWhiteSpace(p))
         {
             p = Environment.ExpandEnvironmentVariables(p);
@@ -588,7 +604,7 @@ public partial class MainWindow
     /// </summary>
     void FindFiles()
     {
-        var hit = SearchWindow.Open(this, _active.CurrentPath);
+        var hit = Dialogs.Search(_active.CurrentPath);
         if (hit != null) _active.Navigate(hit.ParentPath, hit.Name);
         _active.FocusCurrent();
     }
@@ -608,7 +624,9 @@ public partial class MainWindow
             PlacementTarget = panel,
             Placement = PlacementMode.Relative,
             HorizontalOffset = 20,
-            VerticalOffset = 20
+            VerticalOffset = 20,
+            FontFamily = FontFamily,   // меню — окреме вікно: шрифт беремо з головного явно
+            FontSize = FontSize
         };
         // диск, на якому зараз панель (для шляху всередині архіву — диск самого архіву)
         string? currentRoot = null;
@@ -659,7 +677,7 @@ public partial class MainWindow
         }
 
         string what = items.Count == 1 ? $"«{items[0].Name}»" : Loc.GetStringForKey("common.itemsCount", items.Count);
-        var input = Dialogs.Prompt(this, Loc.GetStringForKey(move ? "move.title" : "copy.title"),
+        var input = Dialogs.Prompt(Loc.GetStringForKey(move ? "move.title" : "copy.title"),
             Loc.GetStringForKey(move ? "move.prompt" : "copy.prompt", what), dst.CurrentPath);
         if (string.IsNullOrWhiteSpace(input)) { src.FocusCurrent(); return; }
 
@@ -698,7 +716,7 @@ public partial class MainWindow
             !string.Equals(Path.GetFullPath(j.From), Path.GetFullPath(j.To), StringComparison.OrdinalIgnoreCase) &&
             (File.Exists(j.To) || Directory.Exists(j.To))).ToList();
         var skip = ConflictResolver.Resolve(exists, (i, number, total) =>
-            Dialogs.AskOverwrite(this, total > 1 ? $"{caption} ({number}/{total})" : caption,
+            Dialogs.AskOverwrite(total > 1 ? $"{caption} ({number}/{total})" : caption,
                 Path.GetFileName(jobs[i].To), Path.GetDirectoryName(jobs[i].To) ?? "",
                 Directory.Exists(jobs[i].From), offerAll: number < total));
         if (skip == null) { src.FocusCurrent(); return; }
@@ -740,7 +758,7 @@ public partial class MainWindow
                                        List<string>? errors = null)
     {
         using var cts = new CancellationTokenSource();
-        var dlg = new ProgressDialog(this, title, cts);
+        var dlg = new ProgressDialog(title, cts);
         var ctx = new OpContext
         {
             Ct = cts.Token,
@@ -770,7 +788,7 @@ public partial class MainWindow
         {
             if (await Task.WhenAny(task, Task.Delay(250, cts.Token)) != task)
             {
-                // поки відкрито запит пароля, вікно прогресу не показуємо: воно опинилося б поверх діалогу
+                // поки відкрито запит пароля, діалог прогресу не показуємо: він опинився б над запитом
                 while (!task.IsCompleted && _prompting > 0) await Task.WhenAny(task, Task.Delay(100, cts.Token));
                 if (!task.IsCompleted) dlg.Show();
             }
@@ -808,11 +826,9 @@ public partial class MainWindow
 
     string? ShowPasswordDialog(string archive, bool wrong)
     {
-        // Власник — вікно прогресу, якщо воно видиме (власне вікно завжди над своїм власником),
-        // інакше головне вікно; поки діалог відкритий, вікно прогресу не з'являється (_prompting).
-        Window owner = Application.Current.Windows.OfType<ProgressDialog>().FirstOrDefault(w => w.IsVisible) ?? (Window)this;
+        // Якщо діалог прогресу вже відкрито, запит пароля лягає над ним (стек діалогів); якщо ще ні — прогрес зачекає (_prompting).
         _prompting++;
-        try { return Dialogs.AskArchivePassword(owner, archive, wrong); }
+        try { return Dialogs.AskArchivePassword(archive, wrong); }
         finally { _prompting--; }
     }
 
@@ -856,7 +872,7 @@ public partial class MainWindow
         string text = Loc.GetStringForKey("dirsize.result", dir.Name, stats.Files, stats.Dirs,
                                           ProgressDialog.Fmt(stats.Bytes), stats.Bytes);
         if (stats.Skipped > 0) text += "\n\n" + Loc.GetStringForKey("dirsize.skipped", stats.Skipped);
-        MessageBox.Show(this, text, Loc.GetStringForKey("op.dirsize"), MessageBoxButton.OK, MessageBoxImage.Information);
+        Dialogs.Message(text, Loc.GetStringForKey("op.dirsize"));
         panel.FocusCurrent();
     }
 
@@ -930,8 +946,7 @@ public partial class MainWindow
     {
         EnsureWritable(panel);
         string what = items.Count == 1 ? $"«{items[0].Name}»" : Loc.GetStringForKey("common.itemsCount", items.Count);
-        if (MessageBox.Show(this, Loc.GetStringForKey("delete.confirmPermanent", what), Loc.GetStringForKey("op.delete"),
-                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        if (!Dialogs.Confirm(Loc.GetStringForKey("delete.confirmPermanent", what), Loc.GetStringForKey("op.delete"), defaultYes: false))
         {
             panel.FocusCurrent();
             return;
@@ -1026,7 +1041,7 @@ public partial class MainWindow
                 name = Path.GetFileName(dest);
                 folder = Path.GetDirectoryName(dest) ?? "";
             }
-            return Dialogs.AskOverwrite(this, total > 1 ? $"{caption} ({number}/{total})" : caption,
+            return Dialogs.AskOverwrite(total > 1 ? $"{caption} ({number}/{total})" : caption,
                 name, folder, jobs[i].Item.IsDir, offerAll: number < total);
         });
         if (skip == null) { src.FocusCurrent(); return; }
@@ -1126,8 +1141,7 @@ public partial class MainWindow
 
         string what = items.Count == 1 ? $"«{items[0].Name}»" : Loc.GetStringForKey("common.itemsCount", items.Count);
         string q = Loc.GetStringForKey(permanent ? "delete.confirmPermanent" : "delete.confirmRecycle", what);
-        if (MessageBox.Show(this, q, Loc.GetStringForKey("op.delete"), MessageBoxButton.YesNo,
-                permanent ? MessageBoxImage.Warning : MessageBoxImage.Question) != MessageBoxResult.Yes)
+        if (!Dialogs.Confirm(q, Loc.GetStringForKey("op.delete"), defaultYes: !permanent))   // назавжди — Enter за замовчуванням «Ні»
         {
             panel.FocusCurrent();
             return;

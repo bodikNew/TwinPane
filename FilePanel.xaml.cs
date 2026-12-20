@@ -152,7 +152,7 @@ public partial class FilePanel
                     try { if (d.IsReady) free = d.AvailableFreeSpace; }
                     catch(Exception ex)
                     {
-                        MessageBox.Show(Window.GetWindow(this) ?? throw new InvalidOperationException(), ex.Message, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                        Dialogs.Message(ex.Message, Loc.GetStringForKey("common.error"));
                     }
 
                     list.Add(new FileItem { Name = d.Name, FullPath = d.Name, IsDir = true, IsDrive = true, Size = free });
@@ -217,7 +217,7 @@ public partial class FilePanel
         }
         catch (Exception ex)
         {
-            MessageBox.Show(Window.GetWindow(this) ?? throw new InvalidOperationException(), ex.Message, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            Dialogs.Message(ex.Message, Loc.GetStringForKey("common.error"));
             if (hadFocus) FocusCurrent();
             return false;
         }
@@ -292,7 +292,7 @@ public partial class FilePanel
         }
         catch (Exception ex)
         {
-            MessageBox.Show(Window.GetWindow(this) ?? throw new InvalidOperationException(), ex.Message, Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            Dialogs.Message(ex.Message, Loc.GetStringForKey("common.error"));
         }
     }
 
@@ -360,10 +360,14 @@ public partial class FilePanel
 
     public void FocusCurrent()
     {
+        // Поки відкрито внутрішній діалог, фокус належить йому. Це стосується й відкладеного виклику нижче:
+        // він міг бути поставлений у чергу ще до появи діалогу (завершення операції) і забрав би фокус назад.
+        if (Dialogs.IsOpen) return;
         if (Lv.SelectedItem == null) { Lv.Focus(); return; }
         Lv.ScrollIntoView(Lv.SelectedItem);
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
+            if (Dialogs.IsOpen) return;
             if (Lv.SelectedItem != null &&
                 Lv.ItemContainerGenerator.ContainerFromItem(Lv.SelectedItem) is ListViewItem c)
                 c.Focus();

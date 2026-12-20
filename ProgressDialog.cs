@@ -1,76 +1,56 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
 
 namespace TwinPane;
 
-/// <summary>Немодальне вікно прогресу з кнопкою «Скасувати». Закриття вікна = скасування операції.</summary>
-public sealed class ProgressDialog : Window
+/// <summary>
+/// Прогрес операції з кнопкою «Скасувати» — внутрішній діалог головного вікна (див. <see cref="DialogLayer"/>).
+/// Esc і кнопка лише просять скасувати операцію; закриває діалог <see cref="Finish"/>, коли операція справді зупинилась.
+/// </summary>
+public sealed class ProgressDialog
 {
     readonly CancellationTokenSource _cts;
+    readonly string _title;
     readonly TextBlock _item = new() { TextTrimming = TextTrimming.CharacterEllipsis };
-    readonly TextBlock _info = new() { Margin = new Thickness(0, 6, 0, 12) };
-    readonly ProgressBar _bar = new() { Height = 16, IsIndeterminate = true };
-    readonly Button _cancel = new() { Content = Loc.GetStringForKey("common.cancel"), Width = 100, IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right };
-    bool _finished, _shown;
+    readonly TextBlock _info = new() { Margin = new Thickness(0, 6, 0, 0), MinHeight = 18 };
+    readonly ProgressBar _bar = new() { Height = 16, IsIndeterminate = true, Margin = new Thickness(0, 8, 0, 0) };
+    DialogHandle<bool>? _handle;
+    bool _finished;
 
-    public ProgressDialog(Window owner, string title, CancellationTokenSource cts)
+    public ProgressDialog(string title, CancellationTokenSource cts)
     {
+        _title = title;
         _cts = cts;
-        Title = title;
-        Owner = owner;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
-        SizeToContent = SizeToContent.Height;
-        Width = 480;
-        FontFamily = new FontFamily(AppSettings.Current.FontFamily);
-        FontSize = AppSettings.Current.FontSize;
-        SetResourceReference(BackgroundProperty, "Bg");
-        SetResourceReference(ForegroundProperty, "ItemFg");
-
         _item.Text = Loc.GetStringForKey("progress.preparing");
-        _bar.Margin = new Thickness(0, 8, 0, 0);
-        Content = new StackPanel
-        {
-            Margin = new Thickness(14),
-            Children = { _item, _bar, _info, _cancel }
-        };
+    }
 
-        _cancel.Click += (_, _) => RequestCancel();
-        PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape) { RequestCancel(); e.Handled = true; }
-        };
-        Closing += (_, e) =>
-        {
-            if (_finished) return;
-            e.Cancel = true;          // не закриваємо самі: чекаємо, поки операція зупиниться
-            RequestCancel();
-        };
-        Loaded += (_, _) => _cancel.Focus();
+    /// <summary>Показує діалог, не блокуючи виклик. Повторний виклик і виклик після завершення нічого не роблять.</summary>
+    public void Show()
+    {
+        var host = Dialogs.Host;
+        if (host == null || _finished || _handle != null) return;
+
+        var body = new StackPanel { Children = { _item, _bar, _info } };
+        var cancel = new DialogButton<bool>(Loc.GetStringForKey("common.cancel"), () => { RequestCancel(); return false; },
+                                            IsDefault: true, Closes: false);
+        _handle = host.Open(_title, body, new[] { cancel }, false, onEscape: RequestCancel, minWidth: 480);
+        // діалог закрили примусово (закривається вікно) — операцію теж треба зупинити
+        _handle.Closed += () => { if (!_finished) RequestCancel(); };
     }
 
     void RequestCancel()
     {
         if (_cts.IsCancellationRequested) return;
         _cts.Cancel();
-        _cancel.IsEnabled = false;
+        if (_handle is { IsClosed: false } handle) handle.Buttons[0].IsEnabled = false;
         _info.Text = Loc.GetStringForKey("progress.cancelling");
     }
 
-    public new void Show()
-    {
-        _shown = true;
-        base.Show();
-    }
-
-    /// <summary>Операцію завершено (успішно, зі скасуванням чи з помилкою) — закрити вікно.</summary>
+    /// <summary>Операцію завершено (успішно, зі скасуванням чи з помилкою) — закрити діалог.</summary>
     public void Finish()
     {
         _finished = true;
-        if (_shown) Close();
+        _handle?.Close(false);
     }
 
     public void Update(OpProgress p)

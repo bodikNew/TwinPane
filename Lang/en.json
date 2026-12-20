@@ -184,5 +184,7 @@
   "options.editorBrowse": "Choose an editor",
   "options.filterPrograms": "Programs",
   "options.filterAll": "All files",
-  "editor.startFailed": "Could not start the editor «{0}»:\n{1}\n\nCheck the editor in Options (F9)."
+  "editor.startFailed": "Could not start the editor «{0}»:\n{1}\n\nCheck the editor in Options (F9).",
+  "common.yes": "Yes",
+  "common.no": "No"
 }

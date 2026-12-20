@@ -190,8 +190,7 @@ public partial class SearchWindow
             catch { exists = false; }
             if (!exists)
             {
-                MessageBox.Show(this, Loc.GetStringForKey("panel.dirNotFound", where),
-                                Loc.GetStringForKey("common.error"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                Status.Text = Loc.GetStringForKey("panel.dirNotFound", where);   // у рядку стану: внутрішні діалоги лежать у головному вікні
                 WhereBox.Focus();
                 return;
             }

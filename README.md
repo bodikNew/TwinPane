@@ -44,13 +44,14 @@ The application is small, so a simple "window → panels → helper classes" sch
 | ArchiveFs | ArchiveFs.cs | Archives as virtual folders: path parsing, listing, extraction (ZIP, 7z, RAR), adding, deleting, renaming (ZIP only); System.IO.Compression and SharpCompress, no UI dependencies |
 | IconCache | IconCache.cs | File icons from the Windows shell (SHGetFileInfo) with a cache |
 | FileSearch | FileSearch.cs | File search: masks (`FileMask`), walking folders and archives, text search; no UI dependency |
-| SearchWindow | SearchWindow.xaml(.cs) | The Alt+F7 window: search fields, results list filled during the search, go to the result |
-| HelpWindow | HelpWindow.cs | The F1 help: sections with "keys — description" rows, in the colours of the current scheme |
+| SearchView | SearchView.xaml(.cs) | The content of the Alt+F7 dialog: search fields, results list filled during the search, go to the result |
+| HelpContent | HelpContent.cs | The F1 help content: sections with "keys — description" rows, in the colours of the current scheme (shown by an internal dialog) |
+| DialogLayer | DialogLayer.xaml(.cs), DialogStack.cs | Internal dialogs: a layer inside the main window, the stack of open dialogs (no UI dependency) |
 | ViewerLayer | ViewerLayer.cs | The viewer layer on top of the panels (F3) and the `IViewerContent` interface |
 | TextViewContent | TextViewContent.cs | Layer content: text (UTF-8, UTF-16, cp1251) and hex dump |
 | ImageViewer | ImageViewer.cs | Image viewing: SkiaSharp decoding (`ImageViewer`) and layer content with zoom, panning and switching between neighbouring files (`ImageViewContent`) |
 | Settings | Settings.cs | AppSettings (JSON) and ThemeManager (themes, fonts) |
-| ProgressDialog | ProgressDialog.cs | Progress window with a "Cancel" button; closing the window or pressing Esc cancels the operation |
+| ProgressDialog | ProgressDialog.cs | Progress of an operation with a "Cancel" button, an internal dialog; the button and Esc only ask to cancel, `Finish` closes it |
 | Loc | Loc.cs, Lang/\*.json | Loading of language packs, string lookup (Loc.T), language switching, the Loc.Changed event |
 
 ### 3.2. Dependencies between components
@@ -199,14 +200,14 @@ The path to the contents of an archive looks like a regular one: `C:\folder\a.zi
 
 ### 6.9. File search
 
-Alt+F7 opens the modal `SearchWindow` with the fields "File mask", "Containing text" and "Search in", the options "Match case" and "Look inside archives (names only)", and a results list that fills while the search is running. The search starts from the folder of the active panel (which may also be a folder inside an archive); if the panel shows the drive list, the field is empty, and an empty field means "all fixed drives". All the logic lives in `FileSearch.cs` and does not depend on the UI.
+Alt+F7 opens the search dialog (internal, stretched over the whole window; its content is `SearchView`) with the fields "File mask", "Containing text" and "Search in", the options "Match case" and "Look inside archives (names only)", and a results list that fills while the search is running. The search starts from the folder of the active panel (which may also be a folder inside an archive); if the panel shows the drive list, the field is empty, and an empty field means "all fixed drives". All the logic lives in `FileSearch.cs` and does not depend on the UI.
 
 - **Masks** (`FileMask`). As in Far: `*` — any number of characters, `?` — exactly one; several masks are separated by a comma or semicolon; everything after `|` is an exclusion (`*.cs,*.xaml|*.g.cs`). An empty mask and `*.*` match all names, even those without a dot. Case is ignored and the mask is checked against the name only. Folders are matched by the mask too, so `doc*` finds both files and folders.
 - **Text.** If "Containing text" is filled in, only files that contain it are returned (folders are not). The encoding is chosen per file: UTF-16 by BOM; null bytes in the first 8 KB mean a binary file, which is skipped (UTF-16 without a BOM counts as binary too); otherwise UTF-8, and for text with non-ASCII letters windows-1251 as well. A file is read in blocks of 64K characters that overlap at the joint, so a word on a block boundary is not lost, cancellation works even inside a large file, and files opened by other programs can be read.
 - **Archives.** With "Look inside archives" the mask is checked against the names of entries in ZIP, 7z and RAR (including folders that exist only as part of an entry path). The contents of entries are not searched, so the option has no effect together with text, and the checkbox is disabled. The search never shows a password prompt: an archive with encrypted names and an unknown password is skipped and counted (`ArchivePasswords.NoPrompt` turns the request into a cancellation); a password already entered in this session is used.
 - **Traversal.** Iterative (no recursion), folders in alphabetical order. Links and junctions (ReparsePoint) are not entered. Hidden and system items are skipped unless showing them is turned on (Ctrl+H, options). Inaccessible folders and files are skipped and counted, and the count is shown in the status line.
-- **Threads and results.** The search runs in `Task.Run`; hits go into a `ConcurrentQueue`, and a timer (≈120 ms) moves them into the list on the UI thread, so thousands of hits do not freeze the window. The status line shows which folder is being scanned. Esc (or the "Stop" button) stops the search, a second Esc closes the window; closing the window during a search cancels it.
-- **Go to.** Enter, a double click or "Go to" closes the window, and the active panel navigates to the folder of the found item (including inside an archive) and puts the cursor on it.
+- **Threads and results.** The search runs in `Task.Run`; hits go into a `ConcurrentQueue`, and a timer (≈120 ms) moves them into the list on the UI thread, so thousands of hits do not freeze the window. The status line shows which folder is being scanned. Esc (or the "Stop" button) stops the search, a second Esc closes the dialog; closing the dialog during a search cancels it.
+- **Go to.** Enter, a double click or "Go to" closes the dialog, and the active panel navigates to the folder of the found item (including inside an archive) and puts the cursor on it.
 - **Persistence.** The mask and both options are stored in `settings.json` (`SearchMask`, `SearchMatchCase`, `SearchInArchives`). The "Containing text" value lives only until the application exits.
 
 ### 6.10. External editor
@@ -218,9 +219,24 @@ F4 and Shift+F4 open the file in an external editor. It is set in the "Editor (F
 - **Starting.** Through the shell (`UseShellExecute`), so names from `PATH` (`code`) and `.bat`/`.cmd` files work; the working directory is the file's folder. A start failure is reported with the editor's name and a hint to check the options.
 - **Persistence.** The value is stored in `settings.json` on "OK" (on "Cancel" the previous one stays). Files inside archives still cannot be edited.
 
+### 6.11. Internal dialogs
+
+Dialogs are shown not as separate windows but as a `DialogLayer` inside the main window: a dimmed backdrop over the whole window and a card in the colours of the current scheme (with the same font as the panels). So they look the same in every scheme (unlike the system `MessageBox`, which stayed light in the dark scheme), their buttons use the application's language, and they create no extra windows. For this the layer has its own styles for buttons, input fields, check boxes, drop-down lists and the progress bar, all taking their colours from the scheme.
+
+- **What is internal.** Everything except the two system dialogs below: messages (`Dialogs.Message`), Yes / No questions (`Dialogs.Confirm`: delete to the Recycle Bin — Enter means "Yes", delete permanently — "No"), the string prompt (`Dialogs.Prompt`), the prompt for an existing item (`AskOverwrite`), the archive password prompt, the progress of an operation (`ProgressDialog`), the options (`Dialogs.Options`) the help (`Dialogs.Help`, its content is `HelpContent`) and the file search (`Dialogs.Search`, its content is `SearchView`). The program picker (`OpenFileDialog`) and the emergency message about an unhandled exception stay system dialogs.
+- **Two ways to show.** `Show` waits for the answer in a nested message loop (`DispatcherFrame`), like `ShowDialog`, so `Dialogs.Prompt(...)` simply returns the value; from a background thread the call is moved to the UI thread. `Open` only shows the dialog and returns a `DialogHandle` (title, buttons, `Close`, `Wait`): this is how the progress works while the operation runs, and the options wait for the answer through `Wait` and change their captions when the language changes.
+- **The stack.** Several dialogs can be open at once (`DialogStack`): a password prompt lies on top of the progress. If the progress is not shown yet but a password prompt is already open, the progress waits (`_prompting`) so as not to cover the prompt.
+- **Keys and mouse.** Esc cancels the top dialog, Enter presses the default button (in an input field) or the focused one; Tab does not leave the card. In an open `ComboBox` list, Esc and Enter belong to the list. A dialog may have keys of its own (help: arrows, PgUp/PgDn, Home/End scroll, F1 closes). While a dialog is open the main window handles no keys, and the backdrop takes the mouse; during an operation (`_busy`) clicks on the dialog itself are let through, otherwise the operation could not be cancelled and a password prompt could not be answered.
+- **The focus always stays in the dialog.** While a dialog is open, `FilePanel.FocusCurrent` does nothing (including its deferred call that was queued before the dialog appeared: that is how, after a cancelled operation, the panel took the focus away from the message and Enter opened files under it). If the focus still ends up outside the dialog, the main window brings it back (`DialogLayer.FocusTop`), hands the key to the dialog (`ProcessKey`) and does not let it reach the panel.
+- **Progress.** The "Cancel" button (`Closes: false`) and Esc only ask the operation to stop and disable the button; `Finish` closes the dialog when the operation has really ended. A forced close (the window is closing) stops the operation too.
+- **Options.** Changes (scheme, font, language) are visible at once; "Cancel" and Esc restore everything, "OK" saves (together with the external editor).
+- **Closing the window.** `OnClosing` closes all dialogs forcibly (`CancelAll`) so that calls waiting for an answer do not hang.
+- **Search.** `Dialogs.Search` opens a large dialog (`fill`) over the whole window. Enter in the fields starts the search (it is the default button), Enter in the results list goes to the selected result; Esc first stops the search, then closes the dialog. The "folder not found" message goes to the dialog's status line.
+
 ## 7. Colour schemes and fonts
 
 - All colours are defined as named application resources (DynamicResource), so changing the scheme updates the interface without a restart.
+- Drop-down menus (the drive picker, Alt+F1 / Alt+F2) are drawn in the colours of the scheme as well: `ContextMenu` and `MenuItem` have their own styles in `App.xaml` (the highlighted item uses the cursor colours, the current drive has a check mark).
 - The list colours items by kind: folders (`DirFg`), executables and scripts .exe, .bat, .cmd (`ExecFg`, a contrasting green), archives zip, 7z, rar, tar, gz, tgz, bz2, xz, zst, cab and similar (`ArchiveFg`, red), hidden and system items (`HiddenFg`), marked items (`MarkFg`). The more specific colour wins: a hidden .exe is shown as hidden, a marked archive as marked, and the cursor row always uses the cursor colours. The search results use the same colours. In the Light scheme the colour of marked items is purple, so that it cannot be confused with the red of archives.
 - Built-in schemes: **Classic** (blue, like Norton Commander, the default), **Light**, **Dark** and **Like Windows** (light or dark is chosen according to the system setting).
 - The font and size are set on the main window and inherited by all elements. After a change, the panels recalculate column widths in "characters" of the chosen font.
@@ -293,13 +309,14 @@ TwinPane — графічний (не консольний) двопанельн
 | ArchiveFs | ArchiveFs.cs | Архіви як віртуальні каталоги: розбір шляху, список, розпакування (ZIP, 7z, RAR), додавання, видалення, перейменування (лише ZIP); System.IO.Compression і SharpCompress, без залежностей від UI |
 | IconCache | IconCache.cs | Значки файлів із оболонки Windows (SHGetFileInfo) з кешем |
 | FileSearch | FileSearch.cs | Пошук файлів: маски (`FileMask`), обхід каталогів і архівів, пошук тексту; без залежності від UI |
-| SearchWindow | SearchWindow.xaml(.cs) | Вікно Alt+F7: поля пошуку, список результатів, що наповнюється під час пошуку, перехід до знайденого |
-| HelpWindow | HelpWindow.cs | Довідка (F1): розділи з рядками «клавіші — опис» у кольорах поточної схеми |
+| SearchView | SearchView.xaml(.cs) | Вміст діалогу Alt+F7: поля пошуку, список результатів, що наповнюється під час пошуку, перехід до знайденого |
+| HelpContent | HelpContent.cs | Вміст довідки (F1): розділи з рядками «клавіші — опис» у кольорах поточної схеми (показується внутрішнім діалогом) |
+| DialogLayer | DialogLayer.xaml(.cs), DialogStack.cs | Внутрішні діалоги: шар у головному вікні, стек відкритих діалогів (без залежності від UI) |
 | ViewerLayer | ViewerLayer.cs | Шар переглядача поверх панелей (F3) та інтерфейс `IViewerContent` |
 | TextViewContent | TextViewContent.cs | Вміст шару: текст (UTF-8, UTF-16, cp1251) і hex-дамп |
 | ImageViewer | ImageViewer.cs | Перегляд зображень: декодування SkiaSharp (`ImageViewer`) і вміст шару з масштабом, зсувом і перемиканням сусідніх файлів (`ImageViewContent`) |
 | Settings | Settings.cs | AppSettings (JSON) і ThemeManager (теми, шрифти) |
-| ProgressDialog | ProgressDialog.cs | Вікно прогресу з кнопкою «Скасувати»; закриття вікна й Esc скасовують операцію |
+| ProgressDialog | ProgressDialog.cs | Прогрес операції з кнопкою «Скасувати», внутрішній діалог; кнопка й Esc лише просять скасувати, закриває його `Finish` |
 | Loc | Loc.cs, Lang/\*.json | Завантаження мовних пакетів, пошук рядка (Loc.T), перемикання мови, подія Loc.Changed |
 
 ### 3.2. Залежності між компонентами
@@ -448,14 +465,14 @@ F3 на файлі з розширенням png, jpg, jpeg, jpe, jfif, gif, bmp
 
 ### 6.9. Пошук файлів
 
-Alt+F7 відкриває модальне вікно `SearchWindow` з полями «Маска файлів», «Містить текст» і «Шукати в», прапорцями «З урахуванням регістру» та «Шукати в архівах (лише за іменами)» і списком результатів, що наповнюється під час пошуку. Пошук починається з каталогу активної панелі (це може бути й каталог усередині архіву); якщо панель показує список дисків, поле порожнє, а порожнє поле означає «усі фіксовані диски». Уся логіка лежить у `FileSearch.cs` і не залежить від UI.
+Alt+F7 відкриває діалог пошуку (внутрішній, розтягнутий на все вікно; вміст — `SearchView`) з полями «Маска файлів», «Містить текст» і «Шукати в», прапорцями «З урахуванням регістру» та «Шукати в архівах (лише за іменами)» і списком результатів, що наповнюється під час пошуку. Пошук починається з каталогу активної панелі (це може бути й каталог усередині архіву); якщо панель показує список дисків, поле порожнє, а порожнє поле означає «усі фіксовані диски». Уся логіка лежить у `FileSearch.cs` і не залежить від UI.
 
 - **Маски** (`FileMask`). Як у Far: `*` — будь-яка кількість символів, `?` — один; кілька масок розділяються комою або крапкою з комою; усе після `|` — винятки (`*.cs,*.xaml|*.g.cs`). Порожня маска та `*.*` збігаються з усіма іменами, навіть без крапки. Регістр не враховується, маска перевіряється лише для імені. За маскою перевіряються й каталоги, тож `doc*` знайде і файли, і каталоги.
 - **Текст.** Якщо поле «Містить текст» заповнено, повертаються лише файли з таким текстом (каталоги — ні). Кодування визначається для кожного файлу: UTF-16 за BOM; нульові байти в перших 8 КБ означають двійковий файл, і він пропускається (UTF-16 без BOM теж вважається двійковим); інакше UTF-8, а для тексту з не-ASCII літерами додатково windows-1251. Файл читається блоками по 64 К символів із перекриттям на стику, тому слово на межі блоків не губиться, скасування діє навіть усередині великого файлу, а файли, відкриті іншими програмами, читаються без помилок.
 - **Архіви.** З прапорцем «Шукати в архівах» маска перевіряється для імен записів у ZIP, 7z і RAR (зокрема для каталогів, які існують лише як частина шляху запису). Вміст записів не переглядається, тому разом із текстом прапорець не діє, і поле вимикається. Пошук ніколи не показує запит пароля: архів із зашифрованими іменами й невідомим паролем пропускається й рахується (`ArchivePasswords.NoPrompt` робить запит скасуванням); пароль, уже введений у цьому сеансі, використовується.
 - **Обхід.** Ітеративний (без рекурсії), каталоги йдуть за алфавітом. Посилання й junction (ReparsePoint) не обходяться. Приховані та системні елементи пропускаються, якщо не ввімкнено їх показ (Ctrl+H, опції). Недоступні каталоги й файли пропускаються й рахуються, кількість показує рядок стану.
-- **Потоки й результати.** Пошук іде в `Task.Run`; знахідки потрапляють у `ConcurrentQueue`, а таймер (≈120 мс) переносить їх у список в UI-потоці, тож тисячі знахідок не підвішують вікно. Рядок стану показує, який каталог переглядається. Esc (або кнопка «Зупинити») зупиняє пошук, повторний Esc закриває вікно; закриття вікна під час пошуку скасовує його.
-- **Перехід.** Enter, подвійний клік або «Перейти» закривають вікно, а активна панель переходить у каталог знайденого елемента (у тому числі всередині архіву) і ставить на нього курсор.
+- **Потоки й результати.** Пошук іде в `Task.Run`; знахідки потрапляють у `ConcurrentQueue`, а таймер (≈120 мс) переносить їх у список в UI-потоці, тож тисячі знахідок не підвішують вікно. Рядок стану показує, який каталог переглядається. Esc (або кнопка «Зупинити») зупиняє пошук, повторний Esc закриває діалог; закриття діалогу під час пошуку скасовує його.
+- **Перехід.** Enter, подвійний клік або «Перейти» закривають діалог, а активна панель переходить у каталог знайденого елемента (у тому числі всередині архіву) і ставить на нього курсор.
 - **Збереження.** Маска й обидва прапорці зберігаються в `settings.json` (`SearchMask`, `SearchMatchCase`, `SearchInArchives`). Текст «Містить» живе лише до виходу із застосунку.
 
 ### 6.10. Зовнішній редактор
@@ -467,9 +484,24 @@ F4 і Shift+F4 відкривають файл у зовнішньому ред�
 - **Запуск.** Через оболонку (`UseShellExecute`), тож працюють і назви з `PATH` (`code`), і `.bat`/`.cmd`; робочий каталог — каталог файлу. Помилку запуску показано повідомленням з назвою редактора й підказкою перевірити опції.
 - **Збереження.** Значення записується в `settings.json` за «OK» (за «Скасувати» лишається попереднє). Редагувати файли всередині архівів, як і раніше, не можна.
 
+### 6.11. Внутрішні діалоги
+
+Діалоги показуються не окремими вікнами, а шаром `DialogLayer` усередині головного вікна: затемнений підложок на все вікно й картка в кольорах поточної схеми (шрифт той самий, що в панелях). Тому вони однакові в усіх схемах (на відміну від системного `MessageBox`, який у темній схемі лишався світлим), мають підписи кнопок мовою застосунку й не створюють окремих вікон. Для цього в шарі є власні стилі кнопок, полів вводу, прапорців, списків, що розкриваються, і індикатора прогресу — усі беруть кольори зі схеми.
+
+- **Що внутрішнє.** Усе, крім двох системних діалогів нижче: повідомлення (`Dialogs.Message`), запитання «Так / Ні» (`Dialogs.Confirm`: видалення в кошик — Enter означає «Так», назавжди — «Ні»), запит рядка (`Dialogs.Prompt`), запит про наявний елемент (`AskOverwrite`), запит пароля до архіву, прогрес операції (`ProgressDialog`), опції (`Dialogs.Options`) довідка (`Dialogs.Help`, вміст — `HelpContent`) і пошук файлів (`Dialogs.Search`, вміст — `SearchView`). Системними лишаються вибір програми-редактора (`OpenFileDialog`) і аварійне повідомлення про необроблений виняток.
+- **Два способи показати.** `Show` чекає відповіді у вкладеному циклі повідомлень (`DispatcherFrame`), як `ShowDialog`, тож `Dialogs.Prompt(...)` просто повертає значення; із фонового потоку виклик переноситься в UI-потік. `Open` лише показує діалог і повертає `DialogHandle` (заголовок, кнопки, `Close`, `Wait`): так працює прогрес, поки йде операція, а опції чекають відповіді через `Wait` і змінюють підписи під час зміни мови.
+- **Стек.** Відкритих діалогів може бути кілька (`DialogStack`): запит пароля лягає над прогресом. Якщо прогрес ще не показано, а запит пароля вже відкрито, прогрес чекає (`_prompting`), щоб не накрити запит.
+- **Клавіші й миша.** Esc скасовує верхній діалог, Enter натискає кнопку за замовчуванням (у полі вводу) або ту, що має фокус; Tab не виходить за межі картки. У відкритому списку `ComboBox` Esc і Enter належать списку. Діалог може мати власні клавіші (довідка: стрілки, PgUp/PgDn, Home/End прокручують, F1 закриває). Поки діалог відкрито, головне вікно не обробляє клавіш, а підложок перехоплює миша; під час операції (`_busy`) клацання по самому діалогу пропускаються, інакше не можна було б скасувати операцію чи відповісти на запит пароля.
+- **Фокус завжди в діалозі.** Поки діалог відкрито, `FilePanel.FocusCurrent` нічого не робить (зокрема відкладений виклик, поставлений у чергу ще до появи діалогу: так після скасованої операції панель забирала фокус у повідомлення, і Enter відкривав файли під ним). Якщо фокус усе ж опинився поза діалогом, головне вікно повертає його (`DialogLayer.FocusTop`), передає клавішу діалогу (`ProcessKey`) і не пускає її до панелі.
+- **Прогрес.** Кнопка «Скасувати» (`Closes: false`) і Esc лише просять зупинити операцію й вимикають кнопку; діалог закриває `Finish`, коли операція справді завершилась. Примусове закриття (закривається вікно) зупиняє операцію теж.
+- **Опції.** Зміни (схема, шрифт, мова) видно одразу; «Скасувати» й Esc повертають усе назад, «OK» зберігає (разом із зовнішнім редактором).
+- **Закриття вікна.** `OnClosing` закриває всі діалоги примусово (`CancelAll`), щоб виклики, які чекають відповіді, не зависли.
+- **Пошук.** `Dialogs.Search` відкриває великий діалог (`fill`) на весь простір вікна. Enter у полях починає пошук (це кнопка за замовчуванням), Enter у списку результатів переходить до вибраного; Esc спершу зупиняє пошук, вдруге закриває діалог. Повідомлення «каталог не знайдено» виводиться в рядку стану діалогу.
+
 ## 7. Кольорові схеми та шрифти
 
 - Усі кольори задаються як іменовані ресурси застосунку (DynamicResource), тому зміна схеми оновлює інтерфейс без перезапуску.
+- Випадні меню (вибір диска, Alt+F1 / Alt+F2) теж малюються в кольорах схеми: `ContextMenu` і `MenuItem` мають власні стилі в `App.xaml` (пункт під курсором має кольори курсора, поточний диск позначено галочкою).
 - Елементи списку фарбуються за типом: каталоги (`DirFg`), програми й скрипти .exe, .bat, .cmd (`ExecFg`, контрастний зелений), архіви zip, 7z, rar, tar, gz, tgz, bz2, xz, zst, cab та подібні (`ArchiveFg`, червоний), приховані й системні (`HiddenFg`), позначені (`MarkFg`). Перемагає конкретніший колір: прихований .exe показується як прихований, позначений архів — як позначений, а рядок із курсором завжди має кольори курсора. Результати пошуку фарбуються так само. У світлій схемі колір позначених — фіолетовий, щоб його не плутали з червоним кольором архівів.
 - Вбудовані схеми: **Classic** (синя, як у NortonCommander, типова), **Світла**, **Темна** та **Як у Windows** (вибір світлої чи темної за системним параметром).
 - Шрифт і розмір задаються на головному вікні й успадковуються всіма елементами. Після зміни панелі перераховують ширину колонок у «символах» вибраного шрифта.

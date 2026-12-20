@@ -184,5 +184,7 @@
   "options.editorBrowse": "Вибрати редактор",
   "options.filterPrograms": "Програми",
   "options.filterAll": "Усі файли",
-  "editor.startFailed": "Не вдалося запустити редактор «{0}»:\n{1}\n\nПеревірте редактор в Опціях (F9)."
+  "editor.startFailed": "Не вдалося запустити редактор «{0}»:\n{1}\n\nПеревірте редактор в Опціях (F9).",
+  "common.yes": "Так",
+  "common.no": "Ні"
 }

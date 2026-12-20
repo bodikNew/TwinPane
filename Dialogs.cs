@@ -1,157 +1,196 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace TwinPane;
 
 public static class Dialogs
 {
-    public static string? Prompt(Window owner, string title, string label, string initial = "")
+    /// <summary>Шар внутрішніх діалогів головного вікна; виставляє MainWindow. До цього (і в аварійних випадках) діалоги не показуються.</summary>
+    public static DialogLayer? Host { get; set; }
+
+    /// <summary>Чи відкрито зараз хоча б один внутрішній діалог.</summary>
+    public static bool IsOpen => Host?.IsOpen == true;
+
+    /// <summary>Створення й показ діалогу мають іти в UI-потоці: з іншого потоку виклик переносимо туди й чекаємо відповіді.</summary>
+    static T OnUi<T>(DialogLayer host, Func<T> show) =>
+        host.Dispatcher.CheckAccess() ? show() : host.Dispatcher.Invoke(show);
+
+    static TextBlock Text(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+
+    /// <summary>Повідомлення з кнопкою OK (помилка, відомості). Повертається після закриття.</summary>
+    public static void Message(string text, string title)
     {
-        var tb = new TextBox
+        var host = Host;
+        if (host == null)
         {
-            Text = initial,
-            Margin = new Thickness(0, 6, 0, 12),
-            FontFamily = new FontFamily("Consolas"),
-            FontSize = 14
-        };
-        var ok = new Button { Content = Loc.GetStringForKey("common.ok"), Width = 80, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
-        var cancel = new Button { Content = Loc.GetStringForKey("common.cancel"), Width = 90, IsCancel = true };
-        var buttons = new StackPanel
+            MessageBox.Show(text, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        OnUi(host, () => host.Show(title, Text(text),
+            new[] { new DialogButton<bool>(Loc.GetStringForKey("common.ok"), () => true, IsDefault: true) }, true));
+    }
+
+    /// <summary>
+    /// Запитання «Так / Ні». Esc відповідає «Ні». defaultYes — яка кнопка спрацьовує на Enter: для небезпечних
+    /// дій (видалення назавжди) краще false.
+    /// </summary>
+    public static bool Confirm(string text, string title, bool defaultYes = true)
+    {
+        var host = Host;
+        if (host == null)
+            return MessageBox.Show(text, title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+
+        return OnUi(host, () => host.Show(title, Text(text), new[]
         {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { ok, cancel }
-        };
-        var root = new StackPanel
+            new DialogButton<bool>(Loc.GetStringForKey("common.yes"), () => true, defaultYes),
+            new DialogButton<bool>(Loc.GetStringForKey("common.no"), () => false, !defaultYes)
+        }, false));
+    }
+
+    /// <summary>Запит рядка. null — користувач скасував; інакше введений текст без крайніх пробілів.</summary>
+    public static string? Prompt(string title, string label, string initial = "")
+    {
+        var host = Host;
+        if (host == null) return null;
+
+        return OnUi<string?>(host, () =>
         {
-            Margin = new Thickness(14),
-            Children = { new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, tb, buttons }
-        };
-        var win = new Window
-        {
-            Title = title,
-            Content = root,
-            Owner = owner,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            SizeToContent = SizeToContent.Height,
-            Width = 560,
-            ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false
-        };
-        ok.Click += (_, _) => win.DialogResult = true;
-        win.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
-        return win.ShowDialog() == true ? tb.Text.Trim() : null;
+            var box = new TextBox { Text = initial, Margin = new Thickness(0, 8, 0, 0) };
+            return host.Show<string?>(title, new StackPanel { Children = { Text(label), box } }, new[]
+            {
+                new DialogButton<string?>(Loc.GetStringForKey("common.ok"), () => box.Text.Trim(), true),
+                new DialogButton<string?>(Loc.GetStringForKey("common.cancel"), () => null)
+            }, null, focus: box, onShown: box.SelectAll);
+        });
     }
 
     /// <summary>
     /// Запит про елемент, що вже існує в призначенні: перезаписати, перезаписати все (кнопка є, лише якщо конфліктів
-    /// більше одного), пропустити або скасувати операцію. Закриття вікна й Esc — це «Скасувати».
+    /// більше одного), пропустити або скасувати операцію. Esc — це «Скасувати».
     /// </summary>
-    public static OverwriteAnswer AskOverwrite(Window owner, string title, string name, string folder, bool isDir, bool offerAll)
+    public static OverwriteAnswer AskOverwrite(string title, string name, string folder, bool isDir, bool offerAll)
     {
-        var answer = OverwriteAnswer.Cancel;
-        Window win = null!;
+        var host = Host;
+        if (host == null) return OverwriteAnswer.Cancel;
 
-        Button MakeButton(string key, OverwriteAnswer value, bool isDefault = false, bool isCancel = false)
+        string text = Loc.GetStringForKey(isDir ? "overwrite.dir" : "overwrite.file", name, folder);
+        var buttons = new List<DialogButton<OverwriteAnswer>>
         {
-            var b = new Button
-            {
-                Content = Loc.GetStringForKey(key),
-                MinWidth = 90,
-                Padding = new Thickness(12, 3, 12, 3),
-                Margin = new Thickness(8, 0, 0, 0),
-                IsDefault = isDefault,
-                IsCancel = isCancel
-            };
-            b.Click += (_, _) =>
-            {
-                answer = value;
-                win.Close();
-            };
-            return b;
-        }
-
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        buttons.Children.Add(MakeButton("overwrite.yes", OverwriteAnswer.Overwrite, isDefault: true));
-        if (offerAll) buttons.Children.Add(MakeButton("overwrite.all", OverwriteAnswer.OverwriteAll));
-        buttons.Children.Add(MakeButton("overwrite.skip", OverwriteAnswer.Skip));
-        buttons.Children.Add(MakeButton("common.cancel", OverwriteAnswer.Cancel, isCancel: true));
-
-        var root = new StackPanel
-        {
-            Margin = new Thickness(14),
-            Children =
-            {
-                new TextBlock
-                {
-                    Text = Loc.GetStringForKey(isDir ? "overwrite.dir" : "overwrite.file", name, folder),
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 0, 0, 14)
-                },
-                buttons
-            }
+            new(Loc.GetStringForKey("overwrite.yes"), () => OverwriteAnswer.Overwrite, true)
         };
-        win = new Window
-        {
-            Title = title,
-            Content = root,
-            Owner = owner,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            SizeToContent = SizeToContent.Height,
-            Width = 600,
-            ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false
-        };
-        win.ShowDialog();
-        return answer;
+        if (offerAll) buttons.Add(new(Loc.GetStringForKey("overwrite.all"), () => OverwriteAnswer.OverwriteAll));
+        buttons.Add(new(Loc.GetStringForKey("overwrite.skip"), () => OverwriteAnswer.Skip));
+        buttons.Add(new(Loc.GetStringForKey("common.cancel"), () => OverwriteAnswer.Cancel));
+
+        return OnUi(host, () => host.Show(title, Text(text), buttons, OverwriteAnswer.Cancel));
     }
 
     /// <summary>Запит пароля до архіву. null — користувач скасував.</summary>
-    public static string? AskArchivePassword(Window? owner, string archive, bool wrong)
+    public static string? AskArchivePassword(string archive, bool wrong)
     {
+        var host = Host;
+        if (host == null) return null;
+
         string text = Loc.GetStringForKey("archive.passwordPrompt", Path.GetFileName(archive));
         if (wrong) text = Loc.GetStringForKey("archive.passwordWrong", Path.GetFileName(archive)) + "\n\n" + text;
 
-        var pb = new PasswordBox { Margin = new Thickness(0, 6, 0, 12), FontSize = 14 };
-        var ok = new Button { Content = Loc.GetStringForKey("common.ok"), Width = 80, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
-        var cancel = new Button { Content = Loc.GetStringForKey("common.cancel"), Width = 90, IsCancel = true };
-        var buttons = new StackPanel
+        return OnUi<string?>(host, () =>
         {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { ok, cancel }
-        };
-        var root = new StackPanel
-        {
-            Margin = new Thickness(14),
-            Children = { new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, pb, buttons }
-        };
-        var win = new Window
-        {
-            Title = Loc.GetStringForKey("archive.passwordTitle"),
-            Content = root,
-            Owner = owner,
-            WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
-            SizeToContent = SizeToContent.Height,
-            Width = 480,
-            ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false
-        };
-        ok.Click += (_, _) => win.DialogResult = true;
-        win.Loaded += (_, _) => pb.Focus();
-        return win.ShowDialog() == true ? pb.Password : null;
+            var box = new PasswordBox { Margin = new Thickness(0, 8, 0, 0) };
+            return host.Show<string?>(Loc.GetStringForKey("archive.passwordTitle"),
+                new StackPanel { Children = { Text(text), box } }, new[]
+                {
+                    new DialogButton<string?>(Loc.GetStringForKey("common.ok"), () => box.Password, true),
+                    new DialogButton<string?>(Loc.GetStringForKey("common.cancel"), () => null)
+                }, null, focus: box);
+        });
     }
 
-    /// <summary>Діалог опцій: мова, схема, шрифт, розмір. Зміни видно одразу; «Скасувати» повертає все назад.</summary>
-    public static void Options(Window owner)
+    /// <summary>Довідка (F1) у внутрішньому діалозі: розділи з клавішами, що прокручуються; F1 і Esc закривають.</summary>
+    public static void Help()
     {
+        var host = Host;
+        if (host == null) return;
+
+        OnUi(host, () =>
+        {
+            var scroll = HelpContent.Build();
+            DialogHandle<bool>? handle = null;
+            handle = host.Open(Loc.GetStringForKey("help.title"), scroll,
+                new[] { new DialogButton<bool>(Loc.GetStringForKey("common.ok"), () => true, IsDefault: true) }, true,
+                onKey: key => HelpContent.HandleKey(scroll, key, () => handle!.Close(true)),
+                minWidth: 760);
+            return handle.Wait();
+        });
+    }
+
+    /// <summary>
+    /// Пошук файлів (Alt+F7) у внутрішньому діалозі на весь простір вікна. Повертає вибраний результат
+    /// (щоб перейти до нього) або null, якщо діалог закрито без вибору.
+    /// </summary>
+    public static SearchHit? Search(string startPath)
+    {
+        var host = Host;
+        if (host == null) return null;
+
+        return OnUi<SearchHit?>(host, () =>
+        {
+            var view = new SearchView(startPath);
+            DialogHandle<SearchHit?>? handle = null;
+            handle = host.Open<SearchHit?>(Loc.GetStringForKey("search.title"), view, new[]
+            {
+                new DialogButton<SearchHit?>(Loc.GetStringForKey("search.start"), () => { view.StartOrStop(); return null; }, IsDefault: true, Closes: false),
+                new DialogButton<SearchHit?>(Loc.GetStringForKey("search.goto"), () => view.Selected),
+                new DialogButton<SearchHit?>(Loc.GetStringForKey("search.close"), () => null)
+            }, null,
+                focus: view.InitialFocus,
+                onShown: view.SelectMask,
+                onEscape: () => { if (view.IsRunning) view.Stop(); else handle!.Close(null); },   // Esc спершу зупиняє пошук, вдруге закриває
+                onKey: key =>
+                {
+                    // Enter у списку з вибраним результатом — перейти до нього (а не почати пошук наново)
+                    if (key != Key.Enter || !view.ResultIsFocused) return false;
+                    handle!.Close(view.Selected);
+                    return true;
+                },
+                minWidth: 700, fill: true);
+
+            handle.Buttons[1].IsEnabled = false;   // «Перейти» стає доступною, коли є вибраний результат
+            view.HasSelectionChanged += has => handle!.Buttons[1].IsEnabled = has;
+            view.ResultActivated += () => handle!.Close(view.Selected);
+            view.RunningChanged += running =>
+            {
+                handle!.Buttons[0].Content = Loc.GetStringForKey(running ? "search.stop" : "search.start");
+                if (running) handle.Buttons[0].Focus();   // поля заблоковано: фокус лишається на кнопці «Зупинити»
+            };
+            handle.Closed += view.Shutdown;
+            return handle.Wait();
+        });
+    }
+
+    /// <summary>Діалог опцій: мова, схема, шрифт, розмір… Зміни видно одразу; «Скасувати» повертає все назад.</summary>
+    public static void Options()
+    {
+        var host = Host;
+        if (host == null) return;
+        OnUi(host, () =>
+        {
+            OptionsCore(host);
+            return true;
+        });
+    }
+
+    static void OptionsCore(DialogLayer host)
+    {
+        var owner = Window.GetWindow(host)!;   // шар лежить у головному вікні; шрифт застосовується до нього
         var settings = AppSettings.Current;
         var backup = (settings.Theme, settings.FontFamily, settings.FontSize, settings.MonoOnly, settings.Language, settings.ShowHidden, settings.ArchiveCodePage, settings.ShowIcons);
         bool init = true;
 
-        Window win = null!;
+        DialogHandle<bool>? handle = null;
         TextBlock lblLang = null!, lblTheme = null!, lblFont = null!, lblSize = null!, lblEnc = null!, lblEditor = null!;
 
         var langBox = new ComboBox { ItemsSource = Loc.Languages, DisplayMemberPath = "Name", SelectedValuePath = "Id" };
@@ -177,6 +216,8 @@ public static class Dialogs
         {
             Content = "…",
             Width = 28,
+            MinWidth = 28,
+            Padding = new Thickness(0, 3, 0, 3),
             Margin = new Thickness(6, 0, 0, 0),
             ToolTip = Loc.GetStringForKey("options.editorBrowse")
         };
@@ -184,8 +225,6 @@ public static class Dialogs
         DockPanel.SetDock(browseButton, Dock.Right);
         editorPanel.Children.Add(browseButton);
         editorPanel.Children.Add(editorBox);
-        var ok = new Button { Content = Loc.GetStringForKey("common.ok"), Width = 80, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
-        var cancel = new Button { Content = Loc.GetStringForKey("common.cancel"), Width = 90, IsCancel = true };
 
         void Apply()
         {
@@ -205,7 +244,12 @@ public static class Dialogs
         {
             bool prev = init;
             init = true;
-            win.Title = Loc.GetStringForKey("options.title");
+            if (handle != null)
+            {
+                handle.Title = Loc.GetStringForKey("options.title");
+                handle.Buttons[0].Content = Loc.GetStringForKey("common.ok");
+                handle.Buttons[1].Content = Loc.GetStringForKey("common.cancel");
+            }
             lblLang.Text = Loc.GetStringForKey("options.language");
             lblTheme.Text = Loc.GetStringForKey("options.theme");
             lblFont.Text = Loc.GetStringForKey("options.font");
@@ -217,8 +261,6 @@ public static class Dialogs
             lblEditor.Text = Loc.GetStringForKey("options.editor");
             editorBox.ToolTip = Loc.GetStringForKey("options.editorHint");
             browseButton.ToolTip = Loc.GetStringForKey("options.editorBrowse");
-            ok.Content = Loc.GetStringForKey("common.ok");
-            cancel.Content = Loc.GetStringForKey("common.cancel");
             themeBox.ItemsSource = null;
             themeBox.ItemsSource = ThemeManager.All;
             themeBox.SelectedValue = settings.Theme;
@@ -263,10 +305,10 @@ public static class Dialogs
         sizeBox.SelectedItem = Math.Round(settings.FontSize);
         init = false;
 
-        var grid = new Grid { Margin = new Thickness(14) };
+        var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 10; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 0; i < 9; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         TextBlock Row(int r, string label, FrameworkElement c)
         {
@@ -289,28 +331,6 @@ public static class Dialogs
         lblEnc = Row(7, Loc.GetStringForKey("options.archiveEncoding"), encBox);
         lblEditor = Row(8, Loc.GetStringForKey("options.editor"), editorPanel);
 
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { ok, cancel }
-        };
-        Grid.SetRow(buttons, 9);
-        Grid.SetColumnSpan(buttons, 2);
-        grid.Children.Add(buttons);
-
-        win = new Window
-        {
-            Title = Loc.GetStringForKey("options.title"),
-            Content = grid,
-            Owner = owner,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            SizeToContent = SizeToContent.Height,
-            Width = 520,
-            ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false
-        };
-        ok.Click += (_, _) => win.DialogResult = true;
         browseButton.Click += (_, _) =>
         {
             var dialog = new Microsoft.Win32.OpenFileDialog
@@ -320,11 +340,17 @@ public static class Dialogs
                          Loc.GetStringForKey("options.filterAll") + "|*.*",
                 CheckFileExists = true
             };
-            if (dialog.ShowDialog(win) == true)
+            if (dialog.ShowDialog(owner) == true)
                 editorBox.Text = dialog.FileName.Contains(' ') ? "\"" + dialog.FileName + "\"" : dialog.FileName;
         };
 
-        if (win.ShowDialog() == true)
+        handle = host.Open(Loc.GetStringForKey("options.title"), grid, new[]
+        {
+            new DialogButton<bool>(Loc.GetStringForKey("common.ok"), () => true, IsDefault: true),
+            new DialogButton<bool>(Loc.GetStringForKey("common.cancel"), () => false)
+        }, false, minWidth: 560);
+
+        if (handle.Wait())
         {
             settings.ExternalEditor = editorBox.Text.Trim();
             AppSettings.Save();
