@@ -258,7 +258,7 @@ public partial class MainWindow
     {
         UpdateFKeyBar();   // Ctrl/Alt/Shift змінюють підписи на рядку F-клавіш
 
-        // відкрито внутрішній діалог: усі клавіші, включно з Esc і Enter, отримує він, а не панелі.
+        // Відкрито внутрішній діалог: усі клавіші, включно з Esc і Enter, отримує він, а не панелі.
         // Якщо фокус опинився поза діалогом (його забрала відкладена дія панелі), повертаємо його й
         // віддаємо клавішу діалогу, щоб панель під ним не відкривала файли й не рухала вибір.
         if (DialogHost.IsOpen)
@@ -628,6 +628,7 @@ public partial class MainWindow
             FontFamily = FontFamily,   // меню — окреме вікно: шрифт беремо з головного явно
             FontSize = FontSize
         };
+        Grid.SetIsSharedSizeScope(menu, true);   // колонки пунктів (ім'я, мітка, тип, розмір, вільно) однакові в усіх пунктах
         // диск, на якому зараз панель (для шляху всередині архіву — диск самого архіву)
         string? currentRoot = null;
         try { currentRoot = panel.CurrentPath == "" ? null : Path.GetPathRoot(panel.CurrentPath); } catch (Exception exception) { Error(exception.Message); }
@@ -635,9 +636,34 @@ public partial class MainWindow
         MenuItem? current = null;
         foreach (var d in DriveInfo.GetDrives())
         {
-            string label = d.Name;
-            try { if (d.IsReady) label += $"  [{d.VolumeLabel}]  {d.DriveType}"; } catch (Exception exception) { Error(exception.Message); }
-            var item = new MenuItem { Header = label };
+            // колонки: диск, мітка, тип, розмір, вільно; у не готового диска (порожній привід) лише ім'я
+            var cells = new[] { d.Name, "", "", "", "" };
+            try
+            {
+                if (d.IsReady)
+                {
+                    cells[1] = $"[{d.VolumeLabel}]";
+                    cells[2] = d.DriveType.ToString();
+                    cells[3] = SizeFormat.Short(d.TotalSize);
+                    cells[4] = SizeFormat.Short(d.AvailableFreeSpace) + " " + Loc.GetStringForKey("drive.free");
+                }
+            }
+            catch (Exception exception) { Error(exception.Message); }
+
+            var header = new Grid();
+            for (int col = 0; col < cells.Length; col++)
+            {
+                header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "drive" + col });
+                var text = new TextBlock
+                {
+                    Text = cells[col],
+                    Margin = new Thickness(0, 0, col == cells.Length - 1 ? 0 : 18, 0),
+                    HorizontalAlignment = col >= 3 ? HorizontalAlignment.Right : HorizontalAlignment.Left   // розмір і вільне місце — праворуч
+                };
+                Grid.SetColumn(text, col);
+                header.Children.Add(text);
+            }
+            var item = new MenuItem { Header = header };
             var root = d.Name;
             item.Click += (_, _) => panel.Navigate(root);
 

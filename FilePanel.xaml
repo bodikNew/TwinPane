@@ -6,6 +6,7 @@
       <Setter Property="Foreground" Value="{DynamicResource ItemFg}"/>
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="Padding" Value="3,0"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
       <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Template">
         <Setter.Value>
@@ -155,7 +156,14 @@
               </GridViewColumn.CellTemplate>
             </GridViewColumn>
             <GridViewColumn x:Name="ColExt"  Width="60"  HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding Ext}"/>
-            <GridViewColumn x:Name="ColSize" Width="120" HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding SizeText}"/>
+            <GridViewColumn x:Name="ColSize" Width="60" HeaderTemplate="{StaticResource SortHeaderTemplate}">
+              <GridViewColumn.CellTemplate>
+                <DataTemplate>
+                  <!-- скорочений розмір (1.5M), вирівняний праворуч -->
+                  <TextBlock Text="{Binding ShortSizeText}" TextAlignment="Right" HorizontalAlignment="Stretch"/>
+                </DataTemplate>
+              </GridViewColumn.CellTemplate>
+            </GridViewColumn>
             <GridViewColumn x:Name="ColDate" Width="130" HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding DateText}"/>
           </GridView>
         </ListView.View>

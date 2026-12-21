@@ -82,7 +82,7 @@ Navigation and list building run on the UI thread. Copy, move and delete are sta
 
 ### 5.1. Window layout
 
-Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Each panel consists of three parts: the current path line, the list (columns "Name", "Type", "Size", "Modified") and a bottom summary bar (marked items or information about the current one). The active panel is highlighted with a border. The header of the column the list is sorted by carries an arrow for the direction (▲ ascending, ▼ descending) in the colour of the header text; the state is kept separately for each panel. The window title shows the application version (taken from `<Version>` in `TwinPane.csproj`), so it is always clear which build is running.
+Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Each panel consists of three parts: the current path line, the list (columns "Name", "Type", "Size", "Modified") and a bottom summary bar (marked items or information about the current one). The active panel is highlighted with a border. The header of the column the list is sorted by carries an arrow for the direction (▲ ascending, ▼ descending) in the colour of the header text; the state is kept separately for each panel. Sizes in the list are abbreviated (K, M, G, T, for example 1.5M), while the exact size of the current file is in the panel's bottom bar. The "Size" column is no wider than its header (and no narrower than "<DIR>" and "999K"). The drive picker (Alt+F1 / Alt+F2) shows the label, type, size and free space of every drive. The window title shows the application version (taken from `<Version>` in `TwinPane.csproj`), so it is always clear which build is running.
 
 ### 5.2. Hotkeys
 
@@ -102,7 +102,7 @@ Two equal panels at the top and a bar of ten F1–F10 buttons at the bottom. Eac
 | F8, Del / Shift+F8, Shift+Del | To the Recycle Bin / permanently |
 | F9 | Options (language, scheme, font, size, hidden files) |
 | F10 | Exit |
-| Alt+F1, Alt+F2 | Choose a drive for the left / right panel |
+| Alt+F1, Alt+F2 | Choose a drive for the left / right panel (with size and free space) |
 | Alt+F7 | Find files (masks, text inside, archives) |
 | Ctrl+F3…F6 | Sort: name, type, date, size (pressing again reverses the direction) |
 | Ctrl+G, Ctrl+U, Ctrl+R, Ctrl+\\ | Go to path, swap panels, refresh, drive root |
@@ -347,7 +347,7 @@ TwinPane — графічний (не консольний) двопанельн
 
 ### 5.1. Розмітка вікна
 
-Дві рівні панелі зверху і смуга з десяти кнопок F1–F10 унизу. Кожна панель складається з трьох частин: рядок поточного шляху, список (колонки «Ім'я», «Тип», «Розмір», «Змінено») і нижня смуга зі зведенням (позначені елементи або відомості про поточний). Активну панель виділяє рамка. Заголовок колонки, за якою відсортовано список, має стрілку напряму (▲ за зростанням, ▼ за спаданням) кольору тексту заголовка; стан зберігається окремо для кожної панелі. У заголовку вікна показано версію застосунку (з `<Version>` у `TwinPane.csproj`), тож завжди видно, яка збірка запущена.
+Дві рівні панелі зверху і смуга з десяти кнопок F1–F10 унизу. Кожна панель складається з трьох частин: рядок поточного шляху, список (колонки «Ім'я», «Тип», «Розмір», «Змінено») і нижня смуга зі зведенням (позначені елементи або відомості про поточний). Активну панель виділяє рамка. Заголовок колонки, за якою відсортовано список, має стрілку напряму (▲ за зростанням, ▼ за спаданням) кольору тексту заголовка; стан зберігається окремо для кожної панелі. Розміри в списку скорочено (K, M, G, T, наприклад 1.5M), а точний розмір поточного файлу видно в нижньому рядку панелі. Колонка «Розмір» не ширша за свій заголовок (і не вужча за «<DIR>» та «999K»). Вибір диска (Alt+F1 / Alt+F2) показує для кожного диска мітку, тип, розмір і вільне місце. У заголовку вікна показано версію застосунку (з `<Version>` у `TwinPane.csproj`), тож завжди видно, яка збірка запущена.
 
 ### 5.2. Гарячі клавіші
 
@@ -367,7 +367,7 @@ TwinPane — графічний (не консольний) двопанельн
 | F8, Del / Shift+F8, Shift+Del | У кошик / назавжди |
 | F9 | Опції (мова, схема, шрифт, розмір, приховані файли) |
 | F10 | Вихід |
-| Alt+F1, Alt+F2 | Вибір диска для лівої / правої панелі |
+| Alt+F1, Alt+F2 | Вибір диска для лівої / правої панелі (з розміром і вільним місцем) |
 | Alt+F7 | Пошук файлів (маски, текст усередині, архіви) |
 | Ctrl+F3…F6 | Сортування: ім'я, тип, дата, розмір (повторне натискання змінює напрямок) |
 | Ctrl+G, Ctrl+U, Ctrl+R, Ctrl+\\ | Перейти за шляхом, поміняти панелі місцями, оновити, корінь диска |

@@ -62,9 +62,20 @@ public class FileItem : INotifyPropertyChanged
             if (_dirSize == value) return;
             _dirSize = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SizeText)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShortSizeText)));
         }
     }
 
+    /// <summary>
+    /// Розмір для колонки в панелі: скорочено (1.5M), для каталогу — «&lt;DIR&gt;», а коли розмір підраховано — він.
+    /// Точний розмір поточного файлу показано в нижньому рядку панелі.
+    /// </summary>
+    public string ShortSizeText =>
+        IsUp ? "" :
+        (IsDir && !IsDrive) ? (DirSize.HasValue ? SizeFormat.Short(DirSize.Value) : Loc.GetStringForKey("list.dir")) :
+        SizeFormat.Short(Size);
+
+    /// <summary>Точний розмір із розділювачами тисяч, вирівняний праворуч до 14 знаків.</summary>
     public string SizeText =>
         (IsUp ? "" :
          (IsDir && !IsDrive) ? (DirSize.HasValue ? DirSize.Value.ToString("N0") : Loc.GetStringForKey("list.dir")) :
@@ -81,6 +92,7 @@ public class FileItem : INotifyPropertyChanged
     public void RefreshText()
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SizeText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShortSizeText)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DateText)));
     }
 

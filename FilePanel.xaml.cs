@@ -95,6 +95,7 @@ public partial class FilePanel
     void OnLanguageChanged()
     {
         ApplyLanguage();
+        FitNameColumn();   // заголовок «Розмір» іншою мовою має іншу довжину
         if (CurrentPath == "") PathText.Text = Loc.GetStringForKey("panel.drives");
         foreach (var it in Items) it.RefreshText();   // «<DIR>» у колонці розміру
         UpdateInfo();
@@ -122,7 +123,8 @@ public partial class FilePanel
     {
         double cw = CharWidth();
         ColExt.Width = cw * 5 + 14;
-        ColSize.Width = cw * 14 + 14;
+        // «Розмір» шириною із заголовок (плюс місце під стрілку сортування), але не вужча за «<DIR>» і «999K»
+        ColSize.Width = cw * Math.Max(_hSize.Text.Length + 2, 5) + 14;
         ColDate.Width = cw * 14 + 14;
         ColName.Width = Math.Max(120, Lv.ActualWidth - ColExt.Width - ColSize.Width - ColDate.Width - 30);
 
