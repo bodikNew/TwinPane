@@ -454,6 +454,16 @@ public static class ArchiveFs
         return full;
     }
 
+    /// <summary>
+    /// Відхиляє імена, які вивели б за межі призначення: «.», «..» (також із крапками чи пробілами в кінці,
+    /// які Windows відкидає) і двокрапку (диск «C:» або потік NTFS).
+    /// </summary>
+    static void EnsureSafeName(string name)
+    {
+        if (name.Split('/').Any(s => s.Contains(':') || (s.Length > 0 && s.TrimEnd(' ', '.').Length == 0)))
+            throw new IOException(Loc.GetStringForKey("archive.unsafePath", name));
+    }
+
     static void CopyStream(Stream from, Stream to, OpContext ctx)
     {
         var buf = new byte[BufSize];
@@ -527,6 +537,7 @@ public static class ArchiveFs
                 bool skipped = false;
                 try
                 {
+                    EnsureSafeName(entry);
                     if (!isDir)
                     {
                         var hit = all.FirstOrDefault(x => !x.IsDir && Eq(x.Name, entry));
@@ -542,6 +553,7 @@ public static class ArchiveFs
                             ctx.Ct.ThrowIfCancellationRequested();
                             try
                             {
+                                EnsureSafeName(x.Name);
                                 string target = SafeJoin(dest, x.Name[pre.Length..]);
                                 if (x.IsDir) Directory.CreateDirectory(target);
                                 else if (!ExtractFile(x, target, overwrite, ctx)) skipped = true;
@@ -651,6 +663,13 @@ public static class ArchiveFs
                 ctx.ItemIndex = i + 1;
                 ctx.CurrentName = Path.GetFileName(jobs[i].Src);
                 ctx.Report(force: true);
+
+                // архів (або каталог, у якому він лежить) не додається сам у себе: інакше «переміщення» видалило б його
+                if (FileIdentity.IsSameOrInside(archive, jobs[i].Src))
+                {
+                    errs.Add($"{jobs[i].Src}: {Loc.GetStringForKey("archive.selfAdd")}");
+                    continue;
+                }
                 done[i] = AddPath(zip, index, jobs[i].Src, jobs[i].Entry, overwrite, ctx, errs);
             }
         });

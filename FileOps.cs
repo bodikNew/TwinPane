@@ -189,7 +189,8 @@ public static class FileOps
 
         if (isDir)
         {
-            if (IsInside(dst, src))
+            // другий виклик ловить те саме через junction, subst чи мережевий псевдонім
+            if (IsInside(dst, src) || FileIdentity.IsSameOrInside(dst, src))
                 throw new IOException(Loc.GetStringForKey("fileops.selfCopy"));
 
             if (move && !Directory.Exists(dst) && !File.Exists(dst))
@@ -209,6 +210,7 @@ public static class FileOps
         else
         {
             if (File.Exists(dst) && !overwrite) return;
+            ThrowIfSameFile(src, dst);
             Directory.CreateDirectory(Path.GetDirectoryName(Full(dst))!);
 
             if (move && SameRoot(src, dst))
@@ -228,6 +230,16 @@ public static class FileOps
     }
 
     /// <summary>
+    /// Копіювання файлу самого на себе під іншим шляхом нічого не дає, а під час переміщення
+    /// видалення «джерела» знищило б єдиний примірник.
+    /// </summary>
+    static void ThrowIfSameFile(string src, string dst)
+    {
+        if (FileIdentity.Same(src, dst))
+            throw new IOException(Loc.GetStringForKey("fileops.sameFile"));
+    }
+
+    /// <summary>
     /// Копіює шматками по 1 МБ із перевіркою скасування. Спершу пишемо у тимчасовий файл і лише
     /// після успіху підмінюємо ним ціль: скасування чи збій не зіпсують наявний файл.
     /// </summary>
@@ -236,6 +248,7 @@ public static class FileOps
         ctx.Ct.ThrowIfCancellationRequested();
         ctx.CurrentName = Path.GetFileName(src);
         ctx.Report(force: true);
+        ThrowIfSameFile(src, dst);   // під час злиття каталогів підкаталог призначення може вести назад у джерело
 
         var tmp = dst + ".twinpane-tmp";
         try
