@@ -410,7 +410,12 @@ public class FileSearchTests : IDisposable
         var found = ArchiveFs.FindExisting(zip, new[] { "TOP.TXT", "docs", "docs/sub", "docs/a.txt", "docs/new.txt", "other" });
 
         Assert.Equal(new[] { "docs", "docs/a.txt", "docs/sub", "TOP.TXT" },
-                     found.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray());
+                     found.Keys.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray());
+        // відомості про записи: розмір файлу, ознака каталогу; неявний каталог не має дати
+        Assert.Equal(1, found["docs/a.txt"].Size);
+        Assert.False(found["docs/a.txt"].IsDir);
+        Assert.True(found["docs"].IsDir);
+        Assert.Equal(default, found["docs"].Time);
     }
 
     [Fact]

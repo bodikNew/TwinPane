@@ -46,7 +46,7 @@ public class FileItemTests
         Assert.Contains(nameof(FileItem.SizeText), changes);
 
         dir.DirSize = 1234567;   // те саме значення — подій немає
-        Assert.Single(changes);
+        Assert.Equal(new [] {"SizeText", "ShortSizeText"}, changes);
     }
 
     [Fact]

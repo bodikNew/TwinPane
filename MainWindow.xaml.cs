@@ -744,7 +744,8 @@ public partial class MainWindow
         var skip = ConflictResolver.Resolve(exists, (i, number, total) =>
             Dialogs.AskOverwrite(total > 1 ? $"{caption} ({number}/{total})" : caption,
                 Path.GetFileName(jobs[i].To), Path.GetDirectoryName(jobs[i].To) ?? "",
-                Directory.Exists(jobs[i].From), offerAll: number < total));
+                Directory.Exists(jobs[i].From), offerAll: number < total,
+                source: FileStamp.FromPath(jobs[i].From), existing: FileStamp.FromPath(jobs[i].To)));
         if (skip == null) { src.FocusCurrent(); return; }
         jobs = jobs.Where((_, i) => !skip[i]).ToList();
         if (jobs.Count == 0) { src.FocusCurrent(); return; }
@@ -1050,7 +1051,7 @@ public partial class MainWindow
         string caption = Loc.GetStringForKey(move ? "op.move" : "op.copy");
         var existing = toArchive ? ArchiveFs.FindExisting(tArch, jobs.Select(j => j.Dest)) : null;
         var exists = jobs.Select(j => existing != null
-            ? existing.Contains(j.Dest)
+            ? existing.ContainsKey(j.Dest)
             : File.Exists(j.Dest) || Directory.Exists(j.Dest)).ToList();
         var skip = ConflictResolver.Resolve(exists, (i, number, total) =>
         {
@@ -1067,8 +1068,12 @@ public partial class MainWindow
                 name = Path.GetFileName(dest);
                 folder = Path.GetDirectoryName(dest) ?? "";
             }
+            var existingStamp = existing != null && existing.TryGetValue(dest, out var existingEntry)
+                ? FileStamp.FromEntry(existingEntry)
+                : FileStamp.FromPath(dest);
             return Dialogs.AskOverwrite(total > 1 ? $"{caption} ({number}/{total})" : caption,
-                name, folder, jobs[i].Item.IsDir, offerAll: number < total);
+                name, folder, jobs[i].Item.IsDir, offerAll: number < total,
+                source: FileStamp.FromItem(jobs[i].Item), existing: existingStamp);
         });
         if (skip == null) { src.FocusCurrent(); return; }
         jobs = jobs.Where((_, i) => !skip[i]).ToList();

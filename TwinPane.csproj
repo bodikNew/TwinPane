@@ -11,7 +11,7 @@
 
   <PropertyGroup Label="Версія та відомості про застосунок">
     <!-- Одне джерело версії: з неї беруться AssemblyVersion, FileVersion і ім'я архіву в publish.cmd -->
-    <Version>0.4.14</Version>
+    <Version>0.4.15</Version>
     <Product>TwinPane</Product>
     <AssemblyTitle>TwinPane</AssemblyTitle>
     <Description>Двопанельний файловий менеджер у стилі Far Manager</Description>

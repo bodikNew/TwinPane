@@ -348,26 +348,31 @@ public static class ArchiveFs
     }
 
     /// <summary>
-    /// Які з entries уже є в архіві (як файл, каталог або як частина шляху якогось запису). Архів відкривається один раз,
-    /// тож це дешевше, ніж викликати EntryExists для кожного елемента.
+    /// Які з entries уже є в архіві (як файл, каталог або як частина шляху якогось запису) і що про них відомо
+    /// (розмір, дата). Архів відкривається один раз, тож це дешевше, ніж викликати EntryExists для кожного елемента.
+    /// Каталог, відомий лише з шляхів записів, має Time = default.
     /// </summary>
-    public static HashSet<string> FindExisting(string archive, IEnumerable<string> entries)
+    public static Dictionary<string, EntryInfo> FindExisting(string archive, IEnumerable<string> entries)
     {
-        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var known = new Dictionary<string, EntryInfo>(StringComparer.OrdinalIgnoreCase);
         using (var reader = new ArchiveReader(archive))
         {
             foreach (var e in reader.Items)
             {
                 if (e.Name.Length == 0) continue;
-                known.Add(e.Name);
+                known[e.Name] = new EntryInfo(e.Name, e.IsDir, e.Size, e.Time);   // власний запис важливіший за «неявний»
                 int slash = -1;
-                while ((slash = e.Name.IndexOf('/', slash + 1)) >= 0) known.Add(e.Name[..slash]);   // проміжні каталоги
+                while ((slash = e.Name.IndexOf('/', slash + 1)) >= 0)
+                {
+                    string parent = e.Name[..slash];   // проміжні каталоги
+                    known.TryAdd(parent, new EntryInfo(parent, true, 0, default));
+                }
             }
         }
 
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, EntryInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries)
-            if (known.Contains(entry)) result.Add(entry);
+            if (known.TryGetValue(entry, out var info)) result[entry] = info;
         return result;
     }
 

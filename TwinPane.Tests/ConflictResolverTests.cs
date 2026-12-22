@@ -90,4 +90,42 @@ public class ConflictResolverTests
 
         Assert.Equal(new[] { true, true, false }, offers);
     }
+
+    [Fact]
+    public void SkipAll_SkipsTheRestWithoutAsking_AndKeepsEarlierOverwrites()
+    {
+        int asked = 0;
+        var answers = new Queue<OverwriteAnswer>(new[] { OverwriteAnswer.Overwrite, OverwriteAnswer.SkipAll });
+
+        var skip = Run(new[] { true, true, true, false, true }, (_, _, _) =>
+        {
+            asked++;
+            return answers.Dequeue();
+        });
+
+        Assert.Equal(2, asked);                                              // третього й п'ятого дубліката вже не питали
+        Assert.Equal(new[] { false, true, true, false, true }, skip);        // другий — «Пропустити все», решта дублікатів — пропущені; елемент без конфлікту не чіпали
+    }
+
+    [Fact]
+    public void SkipAll_OnTheFirstDuplicate_SkipsEveryDuplicate()
+    {
+        var skip = Run(new[] { false, true, true, true }, (_, _, _) => OverwriteAnswer.SkipAll);
+
+        Assert.Equal(new[] { false, true, true, true }, skip);
+    }
+
+    [Fact]
+    public void SkipAll_DoesNotCountSkippedDuplicates_AsPrompts()
+    {
+        var calls = new List<(int Number, int Total)>();
+
+        Run(new[] { true, true, true }, (_, n, t) =>
+        {
+            calls.Add((n, t));
+            return OverwriteAnswer.SkipAll;
+        });
+
+        Assert.Equal(new[] { (1, 3) }, calls);
+    }
 }

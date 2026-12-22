@@ -164,8 +164,8 @@
   "help.d.settings.font": "Змінити розмір шрифта",
   "help.d.settings.help": "Ця довідка",
   "help.d.settings.quit": "Вихід",
-  "overwrite.file": "Файл «{0}» уже існує в:\n{1}\n\nПерезаписати його?",
-  "overwrite.dir": "Каталог «{0}» уже існує в:\n{1}\n\nОб'єднати з ним, перезаписавши файли з однаковими іменами?",
+  "overwrite.file": "Файл «{0}» уже існує в:\n{1}",
+  "overwrite.dir": "Каталог «{0}» уже існує в:\n{1}",
   "overwrite.yes": "Перезаписати",
   "overwrite.all": "Перезаписати все",
   "overwrite.skip": "Пропустити",
@@ -187,5 +187,10 @@
   "editor.startFailed": "Не вдалося запустити редактор «{0}»:\n{1}\n\nПеревірте редактор в Опціях (F9).",
   "common.yes": "Так",
   "common.no": "Ні",
-  "drive.free": "вільно"
+  "drive.free": "вільно",
+  "overwrite.askFile": "Перезаписати його?",
+  "overwrite.askDir": "Об'єднати з ним, перезаписавши файли з однаковими іменами?",
+  "overwrite.skipAll": "Пропустити все",
+  "overwrite.new": "Новий:",
+  "overwrite.existing": "Існуючий:"
 }

@@ -138,11 +138,11 @@ public partial class DialogLayer : UserControl
 
         Button? defaultElement = null;
         var elements = new List<Button>();
-        var buttonRow = new StackPanel
+        // WrapPanel: коли кнопок багато (запит про перезапис), вони переносяться на другий рядок, а не вилазять за картку
+        var buttonRow = new WrapPanel
         {
-            Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(16, 14, 16, 14)
+            Margin = new Thickness(16, 11, 16, 11)
         };
         foreach (var b in buttons)
         {

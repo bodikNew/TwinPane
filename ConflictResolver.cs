@@ -1,7 +1,7 @@
 namespace TwinPane;
 
 /// <summary>Відповідь на запит про елемент, що вже існує в призначенні.</summary>
-public enum OverwriteAnswer { Overwrite, OverwriteAll, Skip, Cancel }
+public enum OverwriteAnswer { Overwrite, OverwriteAll, Skip, SkipAll, Cancel }
 
 /// <summary>
 /// Розв'язання конфліктів імен під час копіювання й переміщення: про кожен елемент, який уже є в призначенні,
@@ -20,11 +20,16 @@ public static class ConflictResolver
         var skip = new bool[exists.Count];
         int total = exists.Count(e => e);
         int number = 0;
-        bool overwriteAll = false;
+        bool overwriteAll = false, skipAll = false;
 
         for (int i = 0; i < exists.Count; i++)
         {
             if (!exists[i] || overwriteAll) continue;
+            if (skipAll)
+            {
+                skip[i] = true;   // решту дублікатів пропущено без запитів
+                continue;
+            }
 
             number++;
             switch (ask(i, number, total))
@@ -32,6 +37,7 @@ public static class ConflictResolver
                 case OverwriteAnswer.Cancel: return null;
                 case OverwriteAnswer.Skip: skip[i] = true; break;
                 case OverwriteAnswer.OverwriteAll: overwriteAll = true; break;
+                case OverwriteAnswer.SkipAll: skip[i] = true; skipAll = true; break;
             }
         }
         return skip;

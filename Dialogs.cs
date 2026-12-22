@@ -68,24 +68,66 @@ public static class Dialogs
     }
 
     /// <summary>
-    /// Запит про елемент, що вже існує в призначенні: перезаписати, перезаписати все (кнопка є, лише якщо конфліктів
-    /// більше одного), пропустити або скасувати операцію. Esc — це «Скасувати».
+    /// Запит про елемент, що вже існує в призначенні: два рядки порівняння (новий і існуючий: розмір і дата зміни;
+    /// більший розмір і новіша дата виділені жирним), а далі — перезаписати, пропустити або скасувати операцію.
+    /// Коли конфліктів кілька, є ще «Перезаписати все» і «Пропустити все» (вони знімають запити для решти). Esc — «Скасувати».
     /// </summary>
-    public static OverwriteAnswer AskOverwrite(string title, string name, string folder, bool isDir, bool offerAll)
+    public static OverwriteAnswer AskOverwrite(string title, string name, string folder, bool isDir, bool offerAll,
+                                               FileStamp source, FileStamp existing)
     {
         var host = Host;
         if (host == null) return OverwriteAnswer.Cancel;
 
         string text = Loc.GetStringForKey(isDir ? "overwrite.dir" : "overwrite.file", name, folder);
+        string question = Loc.GetStringForKey(isDir ? "overwrite.askDir" : "overwrite.askFile");
         var buttons = new List<DialogButton<OverwriteAnswer>>
         {
             new(Loc.GetStringForKey("overwrite.yes"), () => OverwriteAnswer.Overwrite, true)
         };
         if (offerAll) buttons.Add(new(Loc.GetStringForKey("overwrite.all"), () => OverwriteAnswer.OverwriteAll));
         buttons.Add(new(Loc.GetStringForKey("overwrite.skip"), () => OverwriteAnswer.Skip));
+        if (offerAll) buttons.Add(new(Loc.GetStringForKey("overwrite.skipAll"), () => OverwriteAnswer.SkipAll));
         buttons.Add(new(Loc.GetStringForKey("common.cancel"), () => OverwriteAnswer.Cancel));
 
-        return OnUi(host, () => host.Show(title, Text(text), buttons, OverwriteAnswer.Cancel));
+        return OnUi(host, () => host.Show(title, OverwriteBody(text, question, isDir, source, existing), buttons, OverwriteAnswer.Cancel));
+    }
+
+    /// <summary>Текст запиту, під ним таблиця «новий / існуючий» (розмір, дата) і запитання.</summary>
+    static UIElement OverwriteBody(string text, string question, bool isDir, FileStamp source, FileStamp existing)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 12, 0, 12) };
+        for (int c = 0; c < 3; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        void Cell(int row, int col, string value, bool bold, bool right)
+        {
+            var t = new TextBlock
+            {
+                Text = value,
+                FontWeight = bold ? FontWeights.Bold : FontWeights.Normal,
+                HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, col == 2 ? 0 : 20, 0)
+            };
+            Grid.SetRow(t, row);
+            Grid.SetColumn(t, col);
+            grid.Children.Add(t);
+        }
+
+        void AddRow(int row, string label, FileStamp me, FileStamp other)
+        {
+            bool bigger = me.Size is long a && other.Size is long b && a > b;
+            bool newer = me.Modified is DateTime x && other.Modified is DateTime y && x > y;
+            string size = isDir ? Loc.GetStringForKey("list.dir") : me.Size is long n ? n.ToString("N0") : "—";
+            string date = me.Modified is DateTime m ? m.ToString("dd.MM.yy HH:mm:ss") : "—";
+            Cell(row, 0, label, false, false);
+            Cell(row, 1, size, bigger, true);
+            Cell(row, 2, date, newer, false);
+        }
+        AddRow(0, Loc.GetStringForKey("overwrite.new"), source, existing);
+        AddRow(1, Loc.GetStringForKey("overwrite.existing"), existing, source);
+
+        return new StackPanel { Children = { Text(text), grid, Text(question) } };
     }
 
     /// <summary>Запит пароля до архіву. null — користувач скасував.</summary>

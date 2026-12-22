@@ -164,8 +164,8 @@
   "help.d.settings.font": "Change the font size",
   "help.d.settings.help": "This help",
   "help.d.settings.quit": "Exit",
-  "overwrite.file": "File «{0}» already exists in:\n{1}\n\nOverwrite it?",
-  "overwrite.dir": "Folder «{0}» already exists in:\n{1}\n\nMerge into it, overwriting files that have the same names?",
+  "overwrite.file": "File «{0}» already exists in:\n{1}",
+  "overwrite.dir": "Folder «{0}» already exists in:\n{1}",
   "overwrite.yes": "Overwrite",
   "overwrite.all": "Overwrite all",
   "overwrite.skip": "Skip",
@@ -187,5 +187,10 @@
   "editor.startFailed": "Could not start the editor «{0}»:\n{1}\n\nCheck the editor in Options (F9).",
   "common.yes": "Yes",
   "common.no": "No",
-  "drive.free": "free"
+  "drive.free": "free",
+  "overwrite.askFile": "Overwrite it?",
+  "overwrite.askDir": "Merge into it, overwriting files that have the same names?",
+  "overwrite.skipAll": "Skip all",
+  "overwrite.new": "New:",
+  "overwrite.existing": "Existing:"
 }
