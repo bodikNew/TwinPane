@@ -1006,7 +1006,7 @@ public partial class MainWindow
         bool toArchive = ArchiveFs.TrySplit(target, out var tArch, out var tInner);
         string? sArch = src.ArchivePath;
         bool srcIsArchive = sArch != null;
-        bool sameArchive = srcIsArchive && toArchive && string.Equals(sArch, tArch, StringComparison.OrdinalIgnoreCase);
+        bool sameArchive = srcIsArchive && toArchive && (string.Equals(sArch, tArch, StringComparison.OrdinalIgnoreCase) || FileIdentity.Same(sArch!, tArch));
 
         // 7z, RAR і зашифровані ZIP — лише читання: з них можна копіювати (розпаковувати),
         // але не переміщувати, і не додавати в них
