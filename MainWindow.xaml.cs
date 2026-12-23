@@ -332,6 +332,7 @@ public partial class MainWindow
         switch (n)
         {
             case 1: ShowHelp(); break;
+            case 2: OpenTerminal(); break;
             case 3: RunSafe(ViewCurrentAsync); return;
             case 4: EditCurrent(); break;
             case 5: RunSafe(() => CopyMoveAsync(false)); return;
@@ -510,6 +511,18 @@ public partial class MainWindow
         var command = ExternalEditor.Build(AppSettings.Current.ExternalEditor, path);
         try { ExternalEditor.Start(command, path); }
         catch (Exception ex) { Error(Loc.GetStringForKey("editor.startFailed", command.FileName, ex.Message)); }
+    }
+
+    /// <summary>
+    /// F2: термінал у каталозі активної панелі. Для архіву — у каталозі, де лежить архів,
+    /// у списку дисків — у домашньому каталозі.
+    /// </summary>
+    void OpenTerminal()
+    {
+        var dir = _active.IsArchive ? Path.GetDirectoryName(_active.ArchivePath)! : _active.CurrentPath;
+        if (dir == "") dir = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        try { ExternalTerminal.Start(ExternalTerminal.Build(AppSettings.Current.ExternalTerminal, dir), dir); }
+        catch (Exception ex) { Error(Loc.GetStringForKey("terminal.startFailed", ex.Message)); }
     }
 
     void Error(string msg) => Dialogs.Message(msg, Loc.GetStringForKey("common.error"));

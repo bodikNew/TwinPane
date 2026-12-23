@@ -64,7 +64,7 @@ public class FKeyBarTests
 
         foreach (var row in rows)
         {
-            var labels = row.Select(k => pack[k]).Where(t => t != "_").ToList();   // «_» — порожнє місце на F2
+            var labels = row.Select(k => pack[k]).ToList();
             Assert.Equal(labels.Count, labels.Distinct().Count());
         }
     }
