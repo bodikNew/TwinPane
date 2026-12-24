@@ -35,7 +35,7 @@ public static class ExternalEditor
     }
 
     /// <summary>Відокремлює програму від аргументів: «у лапках», існуючий файл (навіть із пробілами в шляху) або перше слово.</summary>
-    static (string Program, string Args) SplitProgram(string line)
+    internal static (string Program, string Args) SplitProgram(string line)
     {
         if (line[0] == '"')
         {
@@ -55,10 +55,15 @@ public static class ExternalEditor
         return space < 0 ? (line, "") : (line[..space], line[(space + 1)..].Trim());
     }
 
-    /// <summary>Запускає редактор. Через оболонку, тож працюють і назви з PATH (code, notepad++), і .bat/.cmd.</summary>
+    /// <summary>
+    /// Запускає редактор. Через оболонку, тож працюють і .bat/.cmd. Назву без шляху (code, notepad++) спершу
+    /// перетворює на повний шлях <see cref="ProgramLocator"/>: робочий каталог — це каталог файлу.
+    /// </summary>
     public static void Start(Command command, string file)
     {
-        var info = new ProcessStartInfo(command.FileName, command.Arguments) { UseShellExecute = true };
+        string program = ProgramLocator.Find(command.FileName)
+            ?? throw new FileNotFoundException(Loc.GetStringForKey("program.notFound", command.FileName));
+        var info = new ProcessStartInfo(program, command.Arguments) { UseShellExecute = true };
         var dir = Path.GetDirectoryName(file);
         if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) info.WorkingDirectory = dir;
         Process.Start(info);

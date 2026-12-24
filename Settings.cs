@@ -29,6 +29,12 @@ public class AppSettings
     /// </summary>
     public string ExternalEditor { get; set; } = "";
 
+    /// <summary>
+    /// Термінал для F2: командний рядок («програма [аргументи]», {dir} — місце для каталогу).
+    /// Порожній — Windows Terminal або PowerShell. Докладніше див. <see cref="TwinPane.ExternalTerminal"/>.
+    /// </summary>
+    public string ExternalTerminal { get; set; } = "";
+
     // Останні значення діалогу пошуку (Alt+F7); текст «Містить» не зберігається.
     public string SearchMask { get; set; } = "*";
     public bool SearchMatchCase { get; set; }

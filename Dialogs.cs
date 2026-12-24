@@ -233,7 +233,7 @@ public static class Dialogs
         bool init = true;
 
         DialogHandle<bool>? handle = null;
-        TextBlock lblLang = null!, lblTheme = null!, lblFont = null!, lblSize = null!, lblEnc = null!, lblEditor = null!;
+        TextBlock lblLang = null!, lblTheme = null!, lblFont = null!, lblSize = null!, lblEnc = null!, lblEditor = null!, lblTerminal = null!;
 
         var langBox = new ComboBox { ItemsSource = Loc.Languages, DisplayMemberPath = "Name", SelectedValuePath = "Id" };
         langBox.SelectedValue = Loc.Current;
@@ -247,26 +247,44 @@ public static class Dialogs
         var fontBox = new ComboBox();
         var sizeBox = new ComboBox();
 
-        // зовнішній редактор: рядок команди + кнопка вибору програми; зберігається за «OK»
-        var editorBox = new TextBox
+        // зовнішні редактор і термінал: рядок команди + кнопка вибору програми; зберігаються за «OK»
+        (TextBox Box, Button Browse, DockPanel Panel) ProgramField(string value, string hintKey, string browseKey)
         {
-            Text = settings.ExternalEditor,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            ToolTip = Loc.GetStringForKey("options.editorHint")
-        };
-        var browseButton = new Button
-        {
-            Content = "…",
-            Width = 28,
-            MinWidth = 28,
-            Padding = new Thickness(0, 3, 0, 3),
-            Margin = new Thickness(6, 0, 0, 0),
-            ToolTip = Loc.GetStringForKey("options.editorBrowse")
-        };
-        var editorPanel = new DockPanel();
-        DockPanel.SetDock(browseButton, Dock.Right);
-        editorPanel.Children.Add(browseButton);
-        editorPanel.Children.Add(editorBox);
+            var box = new TextBox
+            {
+                Text = value,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                ToolTip = Loc.GetStringForKey(hintKey)
+            };
+            var browse = new Button
+            {
+                Content = "…",
+                Width = 28,
+                MinWidth = 28,
+                Padding = new Thickness(0, 3, 0, 3),
+                Margin = new Thickness(6, 0, 0, 0),
+                ToolTip = Loc.GetStringForKey(browseKey)
+            };
+            browse.Click += (_, _) =>
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = Loc.GetStringForKey(browseKey),
+                    Filter = Loc.GetStringForKey("options.filterPrograms") + "|*.exe;*.bat;*.cmd|" +
+                             Loc.GetStringForKey("options.filterAll") + "|*.*",
+                    CheckFileExists = true
+                };
+                if (dialog.ShowDialog(owner) == true)
+                    box.Text = dialog.FileName.Contains(' ') ? "\"" + dialog.FileName + "\"" : dialog.FileName;
+            };
+            var panel = new DockPanel();
+            DockPanel.SetDock(browse, Dock.Right);
+            panel.Children.Add(browse);
+            panel.Children.Add(box);
+            return (box, browse, panel);
+        }
+        var editor = ProgramField(settings.ExternalEditor, "options.editorHint", "options.editorBrowse");
+        var terminal = ProgramField(settings.ExternalTerminal, "options.terminalHint", "options.terminalBrowse");
 
         void Apply()
         {
@@ -301,8 +319,11 @@ public static class Dialogs
             iconsCheck.Content = Loc.GetStringForKey("options.showIcons");
             lblEnc.Text = Loc.GetStringForKey("options.archiveEncoding");
             lblEditor.Text = Loc.GetStringForKey("options.editor");
-            editorBox.ToolTip = Loc.GetStringForKey("options.editorHint");
-            browseButton.ToolTip = Loc.GetStringForKey("options.editorBrowse");
+            editor.Box.ToolTip = Loc.GetStringForKey("options.editorHint");
+            editor.Browse.ToolTip = Loc.GetStringForKey("options.editorBrowse");
+            lblTerminal.Text = Loc.GetStringForKey("options.terminal");
+            terminal.Box.ToolTip = Loc.GetStringForKey("options.terminalHint");
+            terminal.Browse.ToolTip = Loc.GetStringForKey("options.terminalBrowse");
             themeBox.ItemsSource = null;
             themeBox.ItemsSource = ThemeManager.All;
             themeBox.SelectedValue = settings.Theme;
@@ -350,7 +371,7 @@ public static class Dialogs
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 9; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 0; i < 10; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         TextBlock Row(int r, string label, FrameworkElement c)
         {
@@ -371,20 +392,8 @@ public static class Dialogs
         Row(5, "", hiddenCheck);
         Row(6, "", iconsCheck);
         lblEnc = Row(7, Loc.GetStringForKey("options.archiveEncoding"), encBox);
-        lblEditor = Row(8, Loc.GetStringForKey("options.editor"), editorPanel);
-
-        browseButton.Click += (_, _) =>
-        {
-            var dialog = new Microsoft.Win32.OpenFileDialog
-            {
-                Title = Loc.GetStringForKey("options.editorBrowse"),
-                Filter = Loc.GetStringForKey("options.filterPrograms") + "|*.exe;*.bat;*.cmd|" +
-                         Loc.GetStringForKey("options.filterAll") + "|*.*",
-                CheckFileExists = true
-            };
-            if (dialog.ShowDialog(owner) == true)
-                editorBox.Text = dialog.FileName.Contains(' ') ? "\"" + dialog.FileName + "\"" : dialog.FileName;
-        };
+        lblEditor = Row(8, Loc.GetStringForKey("options.editor"), editor.Panel);
+        lblTerminal = Row(9, Loc.GetStringForKey("options.terminal"), terminal.Panel);
 
         handle = host.Open(Loc.GetStringForKey("options.title"), grid, new[]
         {
@@ -394,7 +403,8 @@ public static class Dialogs
 
         if (handle.Wait())
         {
-            settings.ExternalEditor = editorBox.Text.Trim();
+            settings.ExternalEditor = editor.Box.Text.Trim();
+            settings.ExternalTerminal = terminal.Box.Text.Trim();
             AppSettings.Save();
         }
         else

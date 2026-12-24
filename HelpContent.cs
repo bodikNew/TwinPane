@@ -29,7 +29,8 @@ public static class HelpContent
               new("Ctrl+\\", "help.d.nav.root"),
               new("Ctrl+U", "help.d.nav.swap"),
               new("Ctrl+R", "help.d.nav.refresh"),
-              new("Shift+Enter", "help.d.nav.explorer")
+              new("Shift+Enter", "help.d.nav.explorer"),
+              new("F2", "help.d.nav.terminal")
           },
           new string[] {  }),
         new("help.s.mark",
