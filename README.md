@@ -10,9 +10,13 @@ TwinPane is a graphical (not console) dual-pane file manager for Windows 10/11 t
 
 The main idea: give users the speed and predictability of keyboard control, together with the advantages of a GUI: DPI scaling, arbitrary fonts, colour schemes and native Unicode.
 
-<img width="1186" height="713" alt="screenshot" src="https://github.com/user-attachments/assets/7a2e5b9f-34f0-41e5-9f61-6568bb7daa9b" />
+<img width="1361" height="856" alt="зображення" src="https://github.com/user-attachments/assets/616d768e-8274-404b-9406-6e2efca0dc05" />
 
-<img width="1186" height="713" alt="screenshot" src="https://github.com/user-attachments/assets/c7b3ebe4-b5cf-42b8-888d-681848589ce7" />
+<img width="1361" height="856" alt="зображення" src="https://github.com/user-attachments/assets/acc869d0-2f8c-42e5-83c7-39aa57def2c1" />
+
+<img width="1361" height="856" alt="зображення" src="https://github.com/user-attachments/assets/278859ef-216f-42aa-9b48-c54cb25941ce" />
+
+
 
 
 ## 2. Goals
@@ -124,7 +128,8 @@ All texts live in JSON packs "key → string" (`Lang/uk.json`, `Lang/en.json`) e
 
 An additional language is added by placing a file in `%AppData%\TwinPane\Lang\` (the file name is the language code, for example `de.json`). A file with the code of an existing language overrides only the keys it contains. If a key is missing in the current language, the English text is used, and if that is missing too, the key itself.
 
-<img width="506" height="318" alt="screenshot" src="https://github.com/user-attachments/assets/4f8512e7-8f96-4f21-b39d-7fb350d1a653" />
+<img width="629" height="466" alt="зображення" src="https://github.com/user-attachments/assets/549eef87-fcc2-42cc-abe9-aa3fc87d43ea" />
+
 
 
 ## 6. Key flows
@@ -284,9 +289,11 @@ TwinPane — графічний (не консольний) двопанельн
 
 Головна ідея: дати користувачам швидкість і передбачуваність клавіатурного керування, але з перевагами GUI: масштабування за DPI, довільні шрифти, кольорові схеми, нативний Unicode.
 
-<img width="1186" height="713" alt="зображення" src="https://github.com/user-attachments/assets/7a2e5b9f-34f0-41e5-9f61-6568bb7daa9b" />
+<img width="1361" height="856" alt="зображення" src="https://github.com/user-attachments/assets/616d768e-8274-404b-9406-6e2efca0dc05" />
 
-<img width="1186" height="713" alt="зображення" src="https://github.com/user-attachments/assets/c7b3ebe4-b5cf-42b8-888d-681848589ce7" />
+<img width="1361" height="856" alt="зображення" src="https://github.com/user-attachments/assets/acc869d0-2f8c-42e5-83c7-39aa57def2c1" />
+
+<img width="1361" height="856" alt="зображення" src="https://github.com/user-attachments/assets/278859ef-216f-42aa-9b48-c54cb25941ce" />
 
 
 ## 2. Цілі
@@ -398,7 +405,7 @@ TwinPane — графічний (не консольний) двопанельн
 
 Додаткову мову підключають файлом у `%AppData%\TwinPane\Lang\` (ім'я файлу — код мови, наприклад `de.json`). Файл із кодом наявної мови перекриває лише ті ключі, які в ньому є. Якщо ключа немає в поточній мові, береться англійський текст, а якщо немає й його — сам ключ.
 
-<img width="506" height="318" alt="зображення" src="https://github.com/user-attachments/assets/4f8512e7-8f96-4f21-b39d-7fb350d1a653" />
+<img width="633" height="469" alt="зображення" src="https://github.com/user-attachments/assets/a6071f88-e9be-480e-80d1-7024d00e534b" />
 
 
 ## 6. Ключові потоки
